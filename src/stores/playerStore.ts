@@ -96,7 +96,15 @@ const initialState = {
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   ...initialState,
   
-  setPlaybackState: (state) => set((prev) => ({ ...prev, ...state })),
+  // Callers pass Spotify's field names (is_playing, progress_ms, ...); the store keeps
+  // its own (isPlaying, progressMs, ...). Copying them across as-is left isPlaying
+  // stuck on false, so only the fields below are mapped.
+  setPlaybackState: (state) => set({
+    ...(state.is_playing !== undefined && { isPlaying: state.is_playing }),
+    ...(state.progress_ms !== undefined && { progressMs: state.progress_ms }),
+    ...(state.shuffle_state !== undefined && { shuffle: state.shuffle_state }),
+    ...(state.repeat_state !== undefined && { repeat: state.repeat_state }),
+  }),
   
   setCurrentTrack: (track) => {
     if (track) {

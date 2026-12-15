@@ -108,12 +108,21 @@ export function useSpotifyPlayer() {
     
     try {
       switch (event.type) {
-        case 'play':
-          if (!isPlaying) {
-            await startPlayback(accessToken!, deviceId, [event.payload.uri], event.payload.positionMs);
-            setPlaybackState({ is_playing: true, progress_ms: event.payload.positionMs });
+        case 'play': {
+          const { uri, positionMs } = event.payload;
+          if (uri && uri !== currentTrack?.uri) {
+            // A different song: load it at the sender's position.
+            await startPlayback(accessToken!, deviceId, [uri], positionMs);
+          } else {
+            // Same song: just resume, then catch up if we are off.
+            await startPlayback(accessToken!, deviceId, []);
+            if (positionMs !== undefined && Math.abs(progressMs - positionMs) > SYNC_THRESHOLD_MS) {
+              await seekPlayback(accessToken!, positionMs, deviceId);
+            }
           }
+          setPlaybackState({ is_playing: true, ...(positionMs !== undefined && { progress_ms: positionMs }) });
           break;
+        }
           
         case 'pause':
           if (isPlaying) {
@@ -187,6 +196,7 @@ export function useSpotifyPlayer() {
     deviceId,
     isPlaying,
     progressMs,
+    currentTrack,
     startPlayback,
     pausePlayback,
     seekPlayback,
@@ -285,8 +295,7 @@ export function useSpotifyPlayer() {
       
       const { position, duration, track_window: { current_track } } = state;
       
-      setProgress(position);
-      setDuration(duration);
+      setPlaybackState({ is_playing: !state.paused });
       
       if (current_track) {
         const track = {
@@ -312,6 +321,10 @@ export function useSpotifyPlayer() {
           extractAmbientColor(current_track.album.images[0].url);
         }
       }
+      
+      // After setCurrentTrack, which resets the progress to 0.
+      setProgress(position);
+      setDuration(duration);
       
       // Broadcast track change to partner
       broadcastEvent('track_change', {
@@ -445,16 +458,24 @@ export function useSpotifyPlayer() {
     };
   }, [isPlaying, requestWakeLock, releaseWakeLock]);
   
-  // Initialize Supabase Realtime channel
+  // The channel must not be rebuilt every time handleSyncEvent changes (it changes whenever
+  // the progress bar moves, ~60 times a second). Keep the newest handler in a ref instead.
+  const handleSyncEventRef = useRef(handleSyncEvent);
   useEffect(() => {
-    if (!currentRoom || !userId) return;
+    handleSyncEventRef.current = handleSyncEvent;
+  }, [handleSyncEvent]);
+  
+  // Initialize Supabase Realtime channel (once per room)
+  const roomCode = currentRoom?.code;
+  useEffect(() => {
+    if (!roomCode || !userId) return;
     
-    const channel = createRoomChannel(currentRoom.code);
+    const channel = createRoomChannel(roomCode);
     
     // Add broadcast callback
     channel
       .on('broadcast', { event: 'sync' }, ({ payload }: { payload: SyncEvent }) => {
-        handleSyncEvent(payload);
+        handleSyncEventRef.current(payload);
       });
     
     // Subscribe
@@ -468,7 +489,7 @@ export function useSpotifyPlayer() {
       channel.unsubscribe();
       channelRef.current = null;
     };
-  }, [currentRoom, userId, handleSyncEvent]);
+  }, [roomCode, userId]);
   
   // Token refresh check
   useEffect(() => {
@@ -503,12 +524,13 @@ export function useSpotifyPlayer() {
         await startPlayback(accessToken, deviceId, [], positionMs);
       }
       
-      broadcastEvent('play', { uri: trackUri, positionMs: positionMs || progressMs });
+      // Resuming sends no uri of its own, so tell the partner which song to resume.
+      broadcastEvent('play', { uri: trackUri ?? currentTrack?.uri, positionMs: positionMs ?? progressMs });
     } catch (error) {
       console.error('Play error:', error);
       setPlaybackState({ is_playing: false });
     }
-  }, [accessToken, deviceId, progressMs, setPlaybackState, broadcastEvent]);
+  }, [accessToken, deviceId, progressMs, currentTrack, setPlaybackState, broadcastEvent]);
   
   const pause = useCallback(async () => {
     if (!accessToken || !deviceId) return;
