@@ -19,6 +19,15 @@ import { useRoomSync } from '@/hooks/useRoomSync';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 
+const LOGIN_ERRORS: Record<string, string> = {
+  state_mismatch: "The Spotify login didn't finish. Please try Connect again.",
+  no_code_verifier: "The Spotify login didn't finish. Please try Connect again.",
+  auth_failed: 'Spotify did not allow the login. Please try again.',
+  no_code: 'Spotify did not allow the login. Please try again.',
+  token_exchange_failed: 'Could not complete the Spotify login. Please try again.',
+  login_failed: 'Could not start the Spotify login. Please try again.',
+};
+
 export function RoomLobby() {
   const { user, isAuthenticated } = useAuthStore();
   const { currentRoom, isHost, roomCode, members, isCreating, isJoining, error, createRoom, joinRoom, leaveRoom, copyInviteLink, getInviteLink, clearError } = useRoomSync();
@@ -27,6 +36,13 @@ export function RoomLobby() {
   const [showJoinModal, setShowJoinModal] = useState(false);
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  // Show why a Spotify login failed (the callback sends ?error=...)
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get('error');
+    if (code) setLoginError(LOGIN_ERRORS[code] || 'Something went wrong with the Spotify login.');
+  }, []);
   
   // If in a room, show room view
   if (currentRoom) {
@@ -60,6 +76,13 @@ export function RoomLobby() {
             Listen to music together in perfect sync with a friend.
           </p>
           
+          {loginError && (
+            <p className="mb-4 flex items-center justify-center gap-2 text-sm text-red-400">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {loginError}
+            </p>
+          )}
+
           <motion.button
             whileTap={{ scale: 0.98 }}
             whileHover={{ scale: 1.02 }}
