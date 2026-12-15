@@ -205,7 +205,11 @@ export async function getTrack(accessToken: string, trackId: string): Promise<Sp
 }
 
 export async function startPlayback(accessToken: string, deviceId: string | null, uris: string[], positionMs?: number): Promise<void> {
-  const body: any = { uris };
+  // No uris means "resume what is loaded": send no list at all (an empty one is rejected).
+  const body: { uris?: string[]; position_ms?: number } = {};
+  if (uris.length > 0) {
+    body.uris = uris;
+  }
   if (positionMs !== undefined) {
     body.position_ms = positionMs;
   }
@@ -220,7 +224,7 @@ export async function startPlayback(accessToken: string, deviceId: string | null
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(body),
+    body: Object.keys(body).length > 0 ? JSON.stringify(body) : undefined,
   });
   
   if (!response.ok && response.status !== 204) {
