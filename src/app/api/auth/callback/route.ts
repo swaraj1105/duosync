@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
   
   // Verify state
   const storedState = request.cookies.get('spotify_auth_state')?.value;
-  if (state !== storedState) {
+  if (!state || !storedState || state !== storedState) {
     console.error('State mismatch', { state, storedState });
     redirectUrl.searchParams.set('error', 'state_mismatch');
     return NextResponse.redirect(redirectUrl);
