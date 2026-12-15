@@ -7,22 +7,20 @@ export async function GET() {
     const state = crypto.randomUUID();
     const authUrl = getAuthUrl(codeChallenge, state);
     
+    // Detect production (HTTPS) vs development (HTTP)
+    const isProduction = process.env.NEXT_PUBLIC_REDIRECT_URI?.startsWith('https://');
+    
     // Store codeVerifier and state in cookies (non-httpOnly for cross-origin callback)
     const response = NextResponse.redirect(authUrl);
-    response.cookies.set('spotify_code_verifier', codeVerifier, {
+    const cookieOptions = {
       httpOnly: false,
-      secure: false,
-      sameSite: 'lax',
+      secure: isProduction,
+      sameSite: isProduction ? 'none' as const : 'lax' as const,
       maxAge: 60 * 10, // 10 minutes
       path: '/',
-    });
-    response.cookies.set('spotify_auth_state', state, {
-      httpOnly: false,
-      secure: false,
-      sameSite: 'lax',
-      maxAge: 60 * 10, // 10 minutes
-      path: '/',
-    });
+    };
+    response.cookies.set('spotify_code_verifier', codeVerifier, cookieOptions);
+    response.cookies.set('spotify_auth_state', state, cookieOptions);
     
     return response;
   } catch (error) {

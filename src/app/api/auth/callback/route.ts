@@ -11,6 +11,9 @@ export async function GET(request: NextRequest) {
   const baseUrl = process.env.NEXT_PUBLIC_REDIRECT_URI?.replace('/api/auth/callback', '') || 'http://127.0.0.1:3000';
   const redirectUrl = new URL('/', baseUrl);
   
+  // Detect production (HTTPS) vs development (HTTP)
+  const isProduction = baseUrl.startsWith('https://');
+  
   if (error) {
     console.error('Spotify auth error:', error);
     redirectUrl.searchParams.set('error', 'auth_failed');
@@ -25,7 +28,7 @@ export async function GET(request: NextRequest) {
   // Verify state
   const storedState = request.cookies.get('spotify_auth_state')?.value;
   if (state !== storedState) {
-    console.error('State mismatch');
+    console.error('State mismatch', { state, storedState });
     redirectUrl.searchParams.set('error', 'state_mismatch');
     return NextResponse.redirect(redirectUrl);
   }
@@ -48,29 +51,27 @@ export async function GET(request: NextRequest) {
     // Create response with tokens in cookies
     const response = NextResponse.redirect(new URL('/', baseUrl));
     
-    // Set auth cookies (non-httpOnly for client-side access, secure=false for localhost)
-    response.cookies.set('spotify_access_token', tokens.access_token, {
+    const cookieOptions = {
       httpOnly: false,
-      secure: false,
-      sameSite: 'lax',
-      maxAge: tokens.expires_in,
+      secure: isProduction,
+      sameSite: isProduction ? 'none' as const : 'lax' as const,
       path: '/',
+    };
+    
+    // Set auth cookies
+    response.cookies.set('spotify_access_token', tokens.access_token, {
+      ...cookieOptions,
+      maxAge: tokens.expires_in,
     });
     
     response.cookies.set('spotify_refresh_token', tokens.refresh_token, {
-      httpOnly: false,
-      secure: false,
-      sameSite: 'lax',
+      ...cookieOptions,
       maxAge: 60 * 60 * 24 * 30, // 30 days
-      path: '/',
     });
     
     response.cookies.set('spotify_user', JSON.stringify(user), {
-      httpOnly: false,
-      secure: false,
-      sameSite: 'lax',
+      ...cookieOptions,
       maxAge: 60 * 60 * 24 * 30,
-      path: '/',
     });
     
     // Clear temporary cookies
