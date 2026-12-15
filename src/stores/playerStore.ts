@@ -1,0 +1,180 @@
+import { create } from 'zustand';
+import type { SpotifyTrack, PlaybackState, QueuedTrack, ToastNotification } from '@/types';
+
+interface PlayerState {
+  // Current playback state
+  currentTrack: SpotifyTrack | null;
+  isPlaying: boolean;
+  progressMs: number;
+  durationMs: number;
+  volume: number;
+  shuffle: boolean;
+  repeat: 'off' | 'track' | 'context';
+  deviceId: string | null;
+  deviceName: string | null;
+  
+  // Queue
+  queue: QueuedTrack[];
+  queueVersion: number;
+  
+  // Sync state
+  isSynced: boolean;
+  partnerConnected: boolean;
+  partnerName: string | null;
+  partnerAvatar: string | null;
+  partnerStatus: 'synced' | 'searching' | 'buffering' | 'disconnected';
+  partnerDevice: string | null;
+  
+  // UI state
+  toasts: ToastNotification[];
+  ambientColor: string | null;
+  isSearching: boolean;
+  searchResults: SpotifyTrack[];
+  
+  // Actions
+  setPlaybackState: (state: Partial<PlaybackState>) => void;
+  setCurrentTrack: (track: SpotifyTrack | null) => void;
+  setProgress: (progressMs: number | ((prev: number) => number)) => void;
+  setDuration: (durationMs: number) => void;
+  setVolume: (volume: number) => void;
+  setShuffle: (shuffle: boolean) => void;
+  setRepeat: (repeat: 'off' | 'track' | 'context') => void;
+  setDevice: (deviceId: string | null, deviceName: string | null) => void;
+  
+  // Queue actions
+  setQueue: (queue: QueuedTrack[]) => void;
+  addToQueue: (track: QueuedTrack) => void;
+  removeFromQueue: (trackId: string) => void;
+  reorderQueue: (fromIndex: number, toIndex: number) => void;
+  clearQueue: () => void;
+  incrementQueueVersion: () => void;
+  queueTrack: (track: QueuedTrack) => void;
+  
+  // Sync actions
+  setSynced: (synced: boolean) => void;
+  setPartnerInfo: (info: { connected: boolean; name: string | null; avatar: string | null; status: 'synced' | 'searching' | 'buffering' | 'disconnected'; device: string | null }) => void;
+  
+  // Toast actions
+  addToast: (toast: Omit<ToastNotification, 'id'>) => void;
+  removeToast: (id: string) => void;
+  
+  // Ambient color
+  setAmbientColor: (color: string | null) => void;
+  
+  // Search
+  setSearching: (searching: boolean) => void;
+  setSearchResults: (results: SpotifyTrack[]) => void;
+  
+  // Reset
+  resetPlayer: () => void;
+}
+
+const initialState = {
+  currentTrack: null,
+  isPlaying: false,
+  progressMs: 0,
+  durationMs: 0,
+  volume: 50,
+  shuffle: false,
+  repeat: 'off' as const,
+  deviceId: null,
+  deviceName: null,
+  queue: [],
+  queueVersion: 0,
+  isSynced: false,
+  partnerConnected: false,
+  partnerName: null,
+  partnerAvatar: null,
+  partnerStatus: 'disconnected' as const,
+  partnerDevice: null,
+  toasts: [],
+  ambientColor: null,
+  isSearching: false,
+  searchResults: [],
+};
+
+export const usePlayerStore = create<PlayerState>((set, get) => ({
+  ...initialState,
+  
+  setPlaybackState: (state) => set((prev) => ({ ...prev, ...state })),
+  
+  setCurrentTrack: (track) => {
+    if (track) {
+      set({
+        currentTrack: track,
+        durationMs: track.duration_ms,
+        progressMs: 0,
+      });
+    } else {
+      set({ currentTrack: null, durationMs: 0, progressMs: 0 });
+    }
+  },
+  
+  setProgress: (progressMs) => set((state) => ({ 
+    progressMs: typeof progressMs === 'function' ? progressMs(state.progressMs) : progressMs 
+  })),
+  
+  setDuration: (durationMs) => set({ durationMs }),
+  
+  setVolume: (volume) => set({ volume }),
+  
+  setShuffle: (shuffle) => set({ shuffle }),
+  
+  setRepeat: (repeat) => set({ repeat }),
+  
+  setDevice: (deviceId, deviceName) => set({ deviceId, deviceName }),
+  
+  setQueue: (queue) => set({ queue, queueVersion: get().queueVersion + 1 }),
+  
+  addToQueue: (track) => set((prev) => ({ 
+    queue: [...prev.queue, track], 
+    queueVersion: prev.queueVersion + 1 
+  })),
+  
+  removeFromQueue: (trackId) => set((prev) => ({ 
+    queue: prev.queue.filter((t) => t.id !== trackId), 
+    queueVersion: prev.queueVersion + 1 
+  })),
+  
+  reorderQueue: (fromIndex, toIndex) => set((prev) => {
+    const newQueue = [...prev.queue];
+    const [removed] = newQueue.splice(fromIndex, 1);
+    newQueue.splice(toIndex, 0, removed);
+    return { queue: newQueue, queueVersion: prev.queueVersion + 1 };
+  }),
+  
+  clearQueue: () => set({ queue: [], queueVersion: get().queueVersion + 1 }),
+  
+  incrementQueueVersion: () => set((prev) => ({ queueVersion: prev.queueVersion + 1 })),
+  
+  queueTrack: (track) => set((prev) => ({ 
+    queue: [...prev.queue, track], 
+    queueVersion: prev.queueVersion + 1 
+  })),
+  
+  setSynced: (isSynced) => set({ isSynced }),
+  
+  setPartnerInfo: (info) => set({
+    partnerConnected: info.connected,
+    partnerName: info.name,
+    partnerAvatar: info.avatar,
+    partnerStatus: info.status,
+    partnerDevice: info.device,
+  }),
+  
+  addToast: (toast) => set((prev) => ({
+    toasts: [...prev.toasts, { ...toast, id: crypto.randomUUID() }],
+  })),
+  
+  removeToast: (id) => set((prev) => ({
+    toasts: prev.toasts.filter((t) => t.id !== id),
+  })),
+  
+  setAmbientColor: (color) => set({ ambientColor: color }),
+  
+  setSearching: (isSearching) => set({ isSearching }),
+  
+  setSearchResults: (searchResults) => set({ searchResults }),
+  
+  resetPlayer: () => set(initialState),
+}));

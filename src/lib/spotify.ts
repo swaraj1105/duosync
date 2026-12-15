@@ -1,0 +1,421 @@
+const SPOTIFY_AUTH_URL = 'https://accounts.spotify.com/authorize';
+const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
+const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
+
+const SCOPES = [
+  'streaming',
+  'user-read-email',
+  'user-read-private',
+  'user-read-playback-state',
+  'user-modify-playback-state',
+].join(' ');
+
+export async function generatePKCEChallenge(): Promise<{ codeVerifier: string; codeChallenge: string }> {
+  const codeVerifier = generateRandomString(128);
+  const codeChallenge = await generateCodeChallenge(codeVerifier);
+  return { codeVerifier, codeChallenge };
+}
+
+function generateRandomString(length: number): string {
+  const possible = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+  let text = '';
+  const randomValues = new Uint8Array(length);
+  crypto.getRandomValues(randomValues);
+  for (let i = 0; i < length; i++) {
+    text += possible[randomValues[i] % possible.length];
+  }
+  return text;
+}
+
+async function generateCodeChallenge(codeVerifier: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(codeVerifier);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return base64URLEncode(new Uint8Array(digest));
+}
+
+function base64URLEncode(buffer: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < buffer.length; i++) {
+    binary += String.fromCharCode(buffer[i]);
+  }
+  return btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=/g, '');
+}
+
+export function getAuthUrl(codeChallenge: string, state: string): string {
+  const clientId = process.env.NEXT_PUBLIC_SPOTIFY_CLIENT_ID!;
+  const redirectUri = process.env.NEXT_PUBLIC_REDIRECT_URI!;
+  
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: clientId,
+    scope: SCOPES,
+    redirect_uri: redirectUri,
+    state: state,
+    code_challenge_method: 'S256',
+    code_challenge: codeChallenge,
+    show_dialog: 'true',
+  });
+  
+  return `${SPOTIFY_AUTH_URL}?${params.toString()}`;
+}
+
+export async function exchangeCodeForTokens(code: string, codeVerifier: string): Promise<TokenResponse> {
+  const clientId = process.env.NEXT_PUBLIC_SPOTIFY_CLIENT_ID!;
+  const redirectUri = process.env.NEXT_PUBLIC_REDIRECT_URI!;
+  
+  const params = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code: code,
+    redirect_uri: redirectUri,
+    client_id: clientId,
+    code_verifier: codeVerifier,
+  });
+  
+  const response = await fetch(SPOTIFY_TOKEN_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: params.toString(),
+  });
+  
+  if (!response.ok) {
+    throw new Error('Failed to exchange code for tokens');
+  }
+  
+  return response.json();
+}
+
+export async function refreshAccessToken(refreshToken: string): Promise<TokenResponse> {
+  const clientId = process.env.NEXT_PUBLIC_SPOTIFY_CLIENT_ID!;
+  
+  const params = new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: refreshToken,
+    client_id: clientId,
+  });
+  
+  const response = await fetch(SPOTIFY_TOKEN_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: params.toString(),
+  });
+  
+  if (!response.ok) {
+    throw new Error('Failed to refresh access token');
+  }
+  
+  return response.json();
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: 'Bearer';
+  expires_in: number;
+  refresh_token: string;
+  scope: string;
+}
+
+export async function getUserProfile(accessToken: string): Promise<SpotifyUser> {
+  const response = await fetch(`${SPOTIFY_API_BASE}/me`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok) {
+    throw new Error('Failed to get user profile');
+  }
+  
+  return response.json();
+}
+
+export async function getUserDevices(accessToken: string): Promise<SpotifyDevice[]> {
+  const response = await fetch(`${SPOTIFY_API_BASE}/me/player/devices`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok) {
+    throw new Error('Failed to get user devices');
+  }
+  
+  const data = await response.json();
+  return data.devices;
+}
+
+export async function transferPlayback(accessToken: string, deviceId: string): Promise<void> {
+  const response = await fetch(`${SPOTIFY_API_BASE}/me/player`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      device_ids: [deviceId],
+      play: false,
+    }),
+  });
+  
+  if (!response.ok && response.status !== 204) {
+    throw new Error('Failed to transfer playback');
+  }
+}
+
+export async function searchTracks(accessToken: string, query: string): Promise<SpotifyTrack[]> {
+  const params = new URLSearchParams({
+    q: query,
+    type: 'track',
+    limit: '20',
+  });
+  
+  const response = await fetch(`${SPOTIFY_API_BASE}/search?${params.toString()}`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok) {
+    throw new Error('Failed to search tracks');
+  }
+  
+  const data = await response.json();
+  return data.tracks.items;
+}
+
+export async function getTrack(accessToken: string, trackId: string): Promise<SpotifyTrack> {
+  const response = await fetch(`${SPOTIFY_API_BASE}/tracks/${trackId}`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok) {
+    throw new Error('Failed to get track');
+  }
+  
+  return response.json();
+}
+
+export async function startPlayback(accessToken: string, deviceId: string | null, uris: string[], positionMs?: number): Promise<void> {
+  const body: any = { uris };
+  if (positionMs !== undefined) {
+    body.position_ms = positionMs;
+  }
+  
+  const url = deviceId 
+    ? `${SPOTIFY_API_BASE}/me/player/play?device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/play`;
+  
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  
+  if (!response.ok && response.status !== 204) {
+    throw new Error('Failed to start playback');
+  }
+}
+
+export async function pausePlayback(accessToken: string, deviceId: string | null): Promise<void> {
+  const url = deviceId 
+    ? `${SPOTIFY_API_BASE}/me/player/pause?device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/pause`;
+  
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok && response.status !== 204) {
+    throw new Error('Failed to pause playback');
+  }
+}
+
+export async function seekPlayback(accessToken: string, positionMs: number, deviceId: string | null): Promise<void> {
+  const url = deviceId 
+    ? `${SPOTIFY_API_BASE}/me/player/seek?position_ms=${positionMs}&device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/seek?position_ms=${positionMs}`;
+  
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok && response.status !== 204) {
+    throw new Error('Failed to seek playback');
+  }
+}
+
+export async function nextTrack(accessToken: string, deviceId: string | null): Promise<void> {
+  const url = deviceId 
+    ? `${SPOTIFY_API_BASE}/me/player/next?device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/next`;
+  
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok && response.status !== 204) {
+    throw new Error('Failed to skip to next track');
+  }
+}
+
+export async function previousTrack(accessToken: string, deviceId: string | null): Promise<void> {
+  const url = deviceId 
+    ? `${SPOTIFY_API_BASE}/me/player/previous?device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/previous`;
+  
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok && response.status !== 204) {
+    throw new Error('Failed to skip to previous track');
+  }
+}
+
+export async function setVolume(accessToken: string, volumePercent: number, deviceId: string | null): Promise<void> {
+  const url = deviceId 
+    ? `${SPOTIFY_API_BASE}/me/player/volume?volume_percent=${volumePercent}&device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/volume?volume_percent=${volumePercent}`;
+  
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok && response.status !== 204) {
+    throw new Error('Failed to set volume');
+  }
+}
+
+export async function setShuffle(accessToken: string, state: boolean, deviceId: string | null): Promise<void> {
+  const url = deviceId 
+    ? `${SPOTIFY_API_BASE}/me/player/shuffle?state=${state}&device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/shuffle?state=${state}`;
+  
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok && response.status !== 204) {
+    throw new Error('Failed to set shuffle');
+  }
+}
+
+export async function setRepeat(accessToken: string, state: 'off' | 'track' | 'context', deviceId: string | null): Promise<void> {
+  const url = deviceId 
+    ? `${SPOTIFY_API_BASE}/me/player/repeat?state=${state}&device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/repeat?state=${state}`;
+  
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok && response.status !== 204) {
+    throw new Error('Failed to set repeat');
+  }
+}
+
+export async function addToQueue(accessToken: string, uri: string, deviceId: string | null): Promise<void> {
+  const url = deviceId 
+    ? `${SPOTIFY_API_BASE}/me/player/queue?uri=${encodeURIComponent(uri)}&device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/queue?uri=${encodeURIComponent(uri)}`;
+  
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (!response.ok && response.status !== 204) {
+    throw new Error('Failed to add to queue');
+  }
+}
+
+export async function getPlaybackState(accessToken: string): Promise<PlaybackState | null> {
+  const response = await fetch(`${SPOTIFY_API_BASE}/me/player`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  
+  if (response.status === 204) {
+    return null;
+  }
+  
+  if (!response.ok) {
+    throw new Error('Failed to get playback state');
+  }
+  
+  return response.json();
+}
+
+export interface SpotifyUser {
+  id: string;
+  display_name: string | null;
+  email: string;
+  images: { url: string; height: number | null; width: number | null }[];
+  product: string;
+}
+
+export interface SpotifyDevice {
+  id: string;
+  name: string;
+  type: string;
+  volume_percent: number | null;
+  is_active: boolean;
+  is_private_session: boolean;
+  is_restricted: boolean;
+}
+
+export interface SpotifyTrack {
+  id: string;
+  name: string;
+  artists: { id: string; name: string; external_urls: { spotify: string } }[];
+  album: { id: string; name: string; images: { url: string; height: number | null; width: number | null }[]; external_urls: { spotify: string } };
+  duration_ms: number;
+  uri: string;
+  preview_url: string | null;
+  external_urls: { spotify: string };
+}
+
+export interface PlaybackState {
+  is_playing: boolean;
+  progress_ms: number;
+  item: SpotifyTrack | null;
+  device: SpotifyDevice | null;
+  shuffle_state: boolean;
+  repeat_state: 'off' | 'track' | 'context';
+}

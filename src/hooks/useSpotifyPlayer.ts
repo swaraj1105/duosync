@@ -1,0 +1,712 @@
+'use client';
+
+import { useEffect, useRef, useCallback } from 'react';
+import { useAuthStore } from '@/stores/authStore';
+import { usePlayerStore } from '@/stores/playerStore';
+import { useRoomStore } from '@/stores/roomStore';
+import { supabase, createRoomChannel } from '@/lib/supabase';
+import {
+  transferPlayback,
+  startPlayback,
+  pausePlayback,
+  seekPlayback,
+  nextTrack,
+  previousTrack,
+  setVolume,
+  setShuffle,
+  setRepeat,
+  addToQueue,
+  getPlaybackState,
+} from '@/lib/spotify';
+import type { SyncEvent, SpotifyTrack } from '@/types';
+
+declare global {
+  interface Window {
+    Spotify: any;
+    onSpotifyWebPlaybackSDKReady: () => void;
+  }
+}
+
+const SPOTIFY_SDK_URL = 'https://sdk.scdn.co/spotify-player.js';
+const SYNC_THRESHOLD_MS = 1200;
+const SEEK_DEBOUNCE_MS = 300;
+
+export function useSpotifyPlayer() {
+  const { accessToken, isTokenExpired, updateTokens, refreshToken } = useAuthStore();
+  const {
+    currentTrack,
+    isPlaying,
+    progressMs,
+    durationMs,
+    volume,
+    shuffle,
+    repeat,
+    deviceId,
+    setDevice,
+    setPlaybackState,
+    setCurrentTrack,
+    setProgress,
+    setDuration,
+    setVolume: setVolumeStore,
+    setShuffle: setShuffleStore,
+    setRepeat: setRepeatStore,
+    queue,
+    addToQueue: addToQueueStore,
+    removeFromQueue: removeFromQueueStore,
+    reorderQueue,
+    setQueue,
+    incrementQueueVersion,
+    setSynced,
+    setPartnerInfo,
+    setAmbientColor,
+  } = usePlayerStore();
+  
+  const { currentRoom, userId, isHost } = useRoomStore();
+  
+  const playerRef = useRef<any>(null);
+  const deviceIdRef = useRef<string | null>(null);
+  const channelRef = useRef<any>(null);
+  const animationFrameRef = useRef<number | null>(null);
+  const lastProgressUpdateRef = useRef<number>(0);
+  const seekDebounceRef = useRef<NodeJS.Timeout | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
+  const eventIdCounterRef = useRef(0);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  
+  // Generate unique event ID
+  const generateEventId = useCallback(() => {
+    return `${userId}-${Date.now()}-${eventIdCounterRef.current++}`;
+  }, [userId]);
+  
+  // Broadcast event to room
+  const broadcastEvent = useCallback(async (type: SyncEvent['type'], payload: any) => {
+    if (!channelRef.current || !currentRoom) return;
+    
+    const event: SyncEvent = {
+      eventId: generateEventId(),
+      senderId: userId!,
+      type,
+      payload,
+      timestamp: Date.now(),
+      updatedAt: Date.now(),
+    };
+    
+    await channelRef.current.send({
+      type: 'broadcast',
+      event: 'sync',
+      payload: event,
+    });
+  }, [currentRoom, userId, generateEventId]);
+  
+  // Handle incoming sync events
+  const handleSyncEvent = useCallback(async (event: SyncEvent) => {
+    // Ignore own events (echo prevention)
+    if (event.senderId === userId) return;
+    
+    const latency = Date.now() - event.updatedAt;
+    const shouldHardSeek = latency > SYNC_THRESHOLD_MS;
+    
+    try {
+      switch (event.type) {
+        case 'play':
+          if (!isPlaying) {
+            await startPlayback(accessToken!, deviceId, [event.payload.uri], event.payload.positionMs);
+            setPlaybackState({ is_playing: true, progress_ms: event.payload.positionMs });
+          }
+          break;
+          
+        case 'pause':
+          if (isPlaying) {
+            await pausePlayback(accessToken!, deviceId);
+            setPlaybackState({ is_playing: false });
+          }
+          break;
+          
+        case 'seek':
+          if (shouldHardSeek || Math.abs(progressMs - event.payload.positionMs) > SYNC_THRESHOLD_MS) {
+            await seekPlayback(accessToken!, event.payload.positionMs, deviceId);
+            setProgress(event.payload.positionMs);
+          }
+          break;
+          
+        case 'next':
+          await nextTrack(accessToken!, deviceId);
+          break;
+          
+        case 'previous':
+          await previousTrack(accessToken!, deviceId);
+          break;
+          
+        case 'queue_add':
+          if (event.payload.track) {
+            addToQueueStore({ ...event.payload.track, addedBy: event.senderId, addedAt: Date.now() });
+            // Also add to Spotify queue
+            await addToQueue(accessToken!, event.payload.track.uri, deviceId);
+          }
+          break;
+          
+        case 'queue_remove':
+          removeFromQueueStore(event.payload.trackId);
+          break;
+          
+        case 'queue_reorder':
+          reorderQueue(event.payload.fromIndex, event.payload.toIndex);
+          break;
+          
+        case 'volume':
+          await setVolume(accessToken!, event.payload.volume, deviceId);
+          setVolumeStore(event.payload.volume);
+          break;
+          
+        case 'shuffle':
+          await setShuffle(accessToken!, event.payload.shuffle, deviceId);
+          setShuffleStore(event.payload.shuffle);
+          break;
+          
+        case 'repeat':
+          await setRepeat(accessToken!, event.payload.repeat, deviceId);
+          setRepeatStore(event.payload.repeat);
+          break;
+          
+        case 'track_change':
+          if (event.payload.track) {
+            const track = event.payload.track as SpotifyTrack;
+            setCurrentTrack(track);
+            setDuration(track.duration_ms);
+            setProgress(event.payload.positionMs || 0);
+            setPlaybackState({ is_playing: event.payload.isPlaying });
+          }
+          break;
+      }
+    } catch (error) {
+      console.error('Error handling sync event:', error);
+    }
+  }, [
+    userId,
+    accessToken,
+    deviceId,
+    isPlaying,
+    progressMs,
+    startPlayback,
+    pausePlayback,
+    seekPlayback,
+    nextTrack,
+    previousTrack,
+    addToQueue,
+    setPlaybackState,
+    setProgress,
+    setCurrentTrack,
+    setDuration,
+    setVolumeStore,
+    setShuffleStore,
+    setRepeatStore,
+    addToQueueStore,
+    removeFromQueueStore,
+    reorderQueue,
+  ]);
+  
+  // Initialize Spotify Web Playback SDK
+  const initializePlayer = useCallback(async () => {
+    if (!accessToken || !currentRoom) return;
+    
+    // Load Spotify SDK if not already loaded
+    if (!window.Spotify) {
+      await loadSpotifySDK();
+    }
+    
+    // Wait for SDK to be ready
+    await new Promise<void>((resolve) => {
+      if (window.Spotify?.Player) {
+        resolve();
+      } else {
+        window.onSpotifyWebPlaybackSDKReady = () => resolve();
+      }
+    });
+    
+    // Create player instance
+    const player = new window.Spotify.Player({
+      name: 'DuoSync Web Player',
+      getOAuthToken: (cb: (token: string) => void) => cb(accessToken),
+      volume: volume / 100,
+    });
+    
+    // Error handling
+    player.addListener('initialization_error', ({ message }: { message: string }) => {
+      console.error('Spotify Player initialization error:', message);
+    });
+    
+    player.addListener('authentication_error', ({ message }: { message: string }) => {
+      console.error('Spotify Player authentication error:', message);
+    });
+    
+    player.addListener('account_error', ({ message }: { message: string }) => {
+      console.error('Spotify Player account error:', message);
+    });
+    
+    player.addListener('playback_error', ({ message }: { message: string }) => {
+      console.error('Spotify Player playback error:', message);
+    });
+    
+    // Ready - player is loaded and ready to play
+    player.addListener('ready', async ({ device_id }: { device_id: string }) => {
+      console.log('Spotify Player ready with device ID:', device_id);
+      deviceIdRef.current = device_id;
+      setDevice(device_id, 'DuoSync Web Player');
+      
+      // Transfer playback to this device
+      try {
+        await transferPlayback(accessToken, device_id);
+        
+        // Get current playback state
+        const state = await getPlaybackState(accessToken);
+        if (state) {
+          setPlaybackState(state);
+          if (state.item) {
+            setCurrentTrack(state.item);
+            setDuration(state.item.duration_ms);
+            setProgress(state.progress_ms);
+          }
+        }
+        
+        // Broadcast ready state
+        broadcastEvent('track_change', {
+          track: state?.item,
+          positionMs: state?.progress_ms || 0,
+          isPlaying: state?.is_playing || false,
+        });
+      } catch (error) {
+        console.error('Error transferring playback:', error);
+      }
+    });
+    
+    // State changes
+    player.addListener('player_state_changed', (state: any) => {
+      if (!state) return;
+      
+      const { position, duration, track_window: { current_track } } = state;
+      
+      setProgress(position);
+      setDuration(duration);
+      
+      if (current_track) {
+        const track = {
+          id: current_track.id,
+          name: current_track.name,
+          artists: current_track.artists.map((a: any) => ({ id: a.id, name: a.name, external_urls: { spotify: a.uri } })),
+          album: {
+            id: current_track.album.id,
+            name: current_track.album.name,
+            images: current_track.album.images.map((img: any) => ({ url: img.url, height: img.height, width: img.width })),
+            external_urls: { spotify: current_track.album.uri },
+          },
+          duration_ms: current_track.duration_ms,
+          uri: current_track.uri,
+          preview_url: null,
+          external_urls: { spotify: `https://open.spotify.com/track/${current_track.id}` },
+        };
+        
+        setCurrentTrack(track);
+        
+        // Extract ambient color from album art
+        if (current_track.album.images[0]?.url) {
+          extractAmbientColor(current_track.album.images[0].url);
+        }
+      }
+      
+      // Broadcast track change to partner
+      broadcastEvent('track_change', {
+        track: current_track ? {
+          id: current_track.id,
+          name: current_track.name,
+          artists: current_track.artists,
+          album: current_track.album,
+          duration_ms: current_track.duration_ms,
+          uri: current_track.uri,
+          preview_url: null,
+          external_urls: { spotify: `https://open.spotify.com/track/${current_track.id}` },
+        } : null,
+        positionMs: position,
+        isPlaying: !state.paused,
+      });
+    });
+    
+    // Connect to player
+    const connected = await player.connect();
+    if (connected) {
+      playerRef.current = player;
+    }
+  }, [
+    accessToken,
+    currentRoom,
+    volume,
+    setDevice,
+    setPlaybackState,
+    setCurrentTrack,
+    setDuration,
+    setProgress,
+    broadcastEvent,
+  ]);
+  
+  // Load Spotify SDK script
+  const loadSpotifySDK = (): Promise<void> => {
+    return new Promise((resolve, reject) => {
+      if (document.getElementById('spotify-sdk')) {
+        resolve();
+        return;
+      }
+      
+      const script = document.createElement('script');
+      script.id = 'spotify-sdk';
+      script.src = SPOTIFY_SDK_URL;
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error('Failed to load Spotify SDK'));
+      document.head.appendChild(script);
+    });
+  };
+  
+  // Extract ambient color from album artwork
+  const extractAmbientColor = useCallback(async (imageUrl: string) => {
+    try {
+      const { FastAverageColor } = await import('fast-average-color');
+      const fac = new FastAverageColor();
+      const color = await fac.getColorAsync(imageUrl, { algorithm: 'dominant' });
+      setAmbientColor(color.hexa);
+    } catch (error) {
+      console.error('Error extracting ambient color:', error);
+    }
+  }, [setAmbientColor]);
+  
+  // Smooth progress bar animation (60fps)
+  const animateProgress = useCallback(() => {
+    if (!isPlaying) return;
+    
+    const now = Date.now();
+    const elapsed = now - lastProgressUpdateRef.current;
+    
+    if (elapsed >= 16) { // ~60fps
+      setProgress((prev) => Math.min(prev + elapsed, durationMs));
+      lastProgressUpdateRef.current = now;
+    }
+    
+    animationFrameRef.current = requestAnimationFrame(animateProgress);
+  }, [isPlaying, durationMs, setProgress]);
+  
+  // Start/stop progress animation
+  useEffect(() => {
+    if (isPlaying) {
+      lastProgressUpdateRef.current = Date.now();
+      animationFrameRef.current = requestAnimationFrame(animateProgress);
+    } else {
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
+    }
+    
+    return () => {
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+      }
+    };
+  }, [isPlaying, animateProgress]);
+  
+  // Screen Wake Lock
+  const requestWakeLock = useCallback(async () => {
+    if ('wakeLock' in navigator && isPlaying) {
+      try {
+        const wakeLock = await (navigator as any).wakeLock.request('screen');
+        wakeLockRef.current = wakeLock;
+        wakeLock.addEventListener('release', () => {
+          console.log('Wake lock released');
+        });
+      } catch (error) {
+        console.error('Wake lock error:', error);
+      }
+    }
+  }, [isPlaying]);
+  
+  const releaseWakeLock = useCallback(async () => {
+    if (wakeLockRef.current) {
+      await wakeLockRef.current.release();
+      wakeLockRef.current = null;
+    }
+  }, []);
+  
+  useEffect(() => {
+    if (isPlaying) {
+      requestWakeLock();
+    } else {
+      releaseWakeLock();
+    }
+    
+    return () => {
+      releaseWakeLock();
+    };
+  }, [isPlaying, requestWakeLock, releaseWakeLock]);
+  
+  // Initialize Supabase Realtime channel
+  useEffect(() => {
+    if (!currentRoom || !userId) return;
+    
+    const channel = createRoomChannel(currentRoom.code);
+    
+    // Add broadcast callback
+    channel
+      .on('broadcast', { event: 'sync' }, ({ payload }: { payload: SyncEvent }) => {
+        handleSyncEvent(payload);
+      });
+    
+    // Subscribe
+    channel.subscribe((status) => {
+      console.log('Realtime channel status:', status);
+    });
+    
+    channelRef.current = channel;
+    
+    return () => {
+      channel.unsubscribe();
+      channelRef.current = null;
+    };
+  }, [currentRoom, userId, handleSyncEvent]);
+  
+  // Token refresh check
+  useEffect(() => {
+    const checkToken = async () => {
+      if (isTokenExpired() && refreshToken) {
+        try {
+          const { refreshAccessToken } = await import('@/lib/spotify');
+          const tokens = await refreshAccessToken(refreshToken);
+          updateTokens(tokens);
+        } catch (error) {
+          console.error('Token refresh failed:', error);
+          useAuthStore.getState().logout();
+        }
+      }
+    };
+    
+    const interval = setInterval(checkToken, 30000); // Check every 30 seconds
+    return () => clearInterval(interval);
+  }, [isTokenExpired, refreshToken, updateTokens]);
+  
+  // Player control functions with optimistic updates
+  const play = useCallback(async (trackUri?: string, positionMs?: number) => {
+    if (!accessToken || !deviceId) return;
+    
+    // Optimistic update
+    setPlaybackState({ is_playing: true });
+    
+    try {
+      if (trackUri) {
+        await startPlayback(accessToken, deviceId, [trackUri], positionMs);
+      } else {
+        await startPlayback(accessToken, deviceId, [], positionMs);
+      }
+      
+      broadcastEvent('play', { uri: trackUri, positionMs: positionMs || progressMs });
+    } catch (error) {
+      console.error('Play error:', error);
+      setPlaybackState({ is_playing: false });
+    }
+  }, [accessToken, deviceId, progressMs, setPlaybackState, broadcastEvent]);
+  
+  const pause = useCallback(async () => {
+    if (!accessToken || !deviceId) return;
+    
+    // Optimistic update
+    setPlaybackState({ is_playing: false });
+    
+    try {
+      await pausePlayback(accessToken, deviceId);
+      broadcastEvent('pause', {});
+    } catch (error) {
+      console.error('Pause error:', error);
+      setPlaybackState({ is_playing: true });
+    }
+  }, [accessToken, deviceId, setPlaybackState, broadcastEvent]);
+  
+  const seek = useCallback(async (positionMs: number) => {
+    if (!accessToken || !deviceId) return;
+    
+    // Optimistic update
+    setProgress(positionMs);
+    
+    // Debounce seek requests
+    if (seekDebounceRef.current) {
+      clearTimeout(seekDebounceRef.current);
+    }
+    
+    pendingSeekRef.current = positionMs;
+    
+    seekDebounceRef.current = setTimeout(async () => {
+      const seekPosition = pendingSeekRef.current;
+      if (seekPosition === null) return;
+      
+      try {
+        await seekPlayback(accessToken, seekPosition, deviceId);
+        broadcastEvent('seek', { positionMs: seekPosition });
+      } catch (error) {
+        console.error('Seek error:', error);
+      }
+      pendingSeekRef.current = null;
+    }, SEEK_DEBOUNCE_MS);
+  }, [accessToken, deviceId, setProgress, broadcastEvent]);
+  
+  const next = useCallback(async () => {
+    if (!accessToken || !deviceId) return;
+    
+    try {
+      await nextTrack(accessToken, deviceId);
+      broadcastEvent('next', {});
+    } catch (error) {
+      console.error('Next track error:', error);
+    }
+  }, [accessToken, deviceId, broadcastEvent]);
+  
+  const previous = useCallback(async () => {
+    if (!accessToken || !deviceId) return;
+    
+    try {
+      await previousTrack(accessToken, deviceId);
+      broadcastEvent('previous', {});
+    } catch (error) {
+      console.error('Previous track error:', error);
+    }
+  }, [accessToken, deviceId, broadcastEvent]);
+  
+  const changeVolume = useCallback(async (newVolume: number) => {
+    if (!accessToken || !deviceId) return;
+    
+    // Optimistic update
+    setVolumeStore(newVolume);
+    
+    try {
+      await setVolume(accessToken, newVolume, deviceId);
+      broadcastEvent('volume', { volume: newVolume });
+    } catch (error) {
+      console.error('Volume error:', error);
+    }
+  }, [accessToken, deviceId, setVolumeStore, broadcastEvent]);
+  
+  const toggleShuffle = useCallback(async () => {
+    if (!accessToken || !deviceId) return;
+    
+    const newShuffle = !shuffle;
+    setShuffleStore(newShuffle);
+    
+    try {
+      await setShuffle(accessToken, newShuffle, deviceId);
+      broadcastEvent('shuffle', { shuffle: newShuffle });
+    } catch (error) {
+      console.error('Shuffle error:', error);
+      setShuffleStore(shuffle);
+    }
+  }, [accessToken, deviceId, shuffle, setShuffleStore, broadcastEvent]);
+  
+  const toggleRepeat = useCallback(async () => {
+    if (!accessToken || !deviceId) return;
+    
+    const repeatStates: ('off' | 'track' | 'context')[] = ['off', 'context', 'track'];
+    const currentIndex = repeatStates.indexOf(repeat);
+    const newRepeat = repeatStates[(currentIndex + 1) % repeatStates.length];
+    
+    setRepeatStore(newRepeat);
+    
+    try {
+      await setRepeat(accessToken, newRepeat, deviceId);
+      broadcastEvent('repeat', { repeat: newRepeat });
+    } catch (error) {
+      console.error('Repeat error:', error);
+      setRepeatStore(repeat);
+    }
+  }, [accessToken, deviceId, repeat, setRepeatStore, broadcastEvent]);
+  
+  const queueTrack = useCallback(async (track: SpotifyTrack) => {
+    if (!accessToken || !deviceId) return;
+    
+    const queuedTrack = { ...track, addedBy: userId!, addedAt: Date.now() };
+    
+    // Optimistic update
+    addToQueueStore(queuedTrack);
+    
+    try {
+      await addToQueue(accessToken, track.uri, deviceId);
+      broadcastEvent('queue_add', { track: queuedTrack });
+    } catch (error) {
+      console.error('Queue error:', error);
+      removeFromQueueStore(track.id);
+    }
+  }, [accessToken, deviceId, userId, addToQueueStore, removeFromQueueStore, broadcastEvent]);
+  
+  const removeQueuedTrack = useCallback(async (trackId: string) => {
+    if (!accessToken || !deviceId) return;
+    
+    // Optimistic update
+    removeFromQueueStore(trackId);
+    
+    // Note: Spotify API doesn't support removing from queue directly
+    // This would require re-queueing all tracks except the removed one
+    broadcastEvent('queue_remove', { trackId });
+  }, [accessToken, deviceId, removeFromQueueStore, broadcastEvent]);
+  
+  const reorderQueuedTracks = useCallback(async (fromIndex: number, toIndex: number) => {
+    if (!accessToken || !deviceId) return;
+    
+    // Optimistic update
+    reorderQueue(fromIndex, toIndex);
+    
+    // Note: Spotify API doesn't support reordering queue directly
+    broadcastEvent('queue_reorder', { fromIndex, toIndex });
+  }, [accessToken, deviceId, reorderQueue, broadcastEvent]);
+  
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (seekDebounceRef.current) {
+        clearTimeout(seekDebounceRef.current);
+      }
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+      }
+      if (playerRef.current) {
+        playerRef.current.disconnect();
+      }
+      releaseWakeLock();
+    };
+  }, [releaseWakeLock]);
+  
+  return {
+    // State
+    currentTrack,
+    isPlaying,
+    progressMs,
+    durationMs,
+    volume,
+    shuffle,
+    repeat,
+    deviceId,
+    deviceName: usePlayerStore.getState().deviceName,
+    queue,
+    isSynced: usePlayerStore.getState().isSynced,
+    partnerConnected: usePlayerStore.getState().partnerConnected,
+    partnerName: usePlayerStore.getState().partnerName,
+    partnerAvatar: usePlayerStore.getState().partnerAvatar,
+    partnerStatus: usePlayerStore.getState().partnerStatus,
+    partnerDevice: usePlayerStore.getState().partnerDevice,
+    ambientColor: usePlayerStore.getState().ambientColor,
+    
+    // Actions
+    play,
+    pause,
+    seek,
+    next,
+    previous,
+    changeVolume,
+    toggleShuffle,
+    toggleRepeat,
+    queueTrack,
+    removeQueuedTrack,
+    reorderQueuedTracks,
+    initializePlayer,
+  };
+}

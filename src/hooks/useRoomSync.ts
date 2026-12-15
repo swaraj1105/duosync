@@ -1,0 +1,289 @@
+'use client';
+
+import { useEffect, useCallback, useState } from 'react';
+import { useAuthStore } from '@/stores/authStore';
+import { useRoomStore } from '@/stores/roomStore';
+import { usePlayerStore } from '@/stores/playerStore';
+import { supabase } from '@/lib/supabase';
+import type { Room, RoomMember } from '@/types';
+
+export function useRoomSync() {
+  const { user, accessToken } = useAuthStore();
+  const { currentRoom, members, isHost, userId, roomCode, setRoom, setMembers, addMember, removeMember, updateMember, setHost, setUserId, setRoomCode, clearRoom } = useRoomStore();
+  const { setSynced } = usePlayerStore();
+  const [isCreating, setIsCreating] = useState(false);
+  const [isJoining, setIsJoining] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  
+  // Generate a 6-character room code
+  const generateRoomCode = useCallback((): string => {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    let code = '';
+    for (let i = 0; i < 6; i++) {
+      code += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return code;
+  }, []);
+  
+  // Create a new room
+  const createRoom = useCallback(async (): Promise<string | null> => {
+    if (!user || !accessToken) {
+      setError('Not authenticated');
+      return null;
+    }
+    
+    setIsCreating(true);
+    setError(null);
+    
+    try {
+      const code = generateRoomCode();
+      
+      // Create room in Supabase
+      const { data: room, error: roomError } = await supabase
+        .from('rooms')
+        .insert({
+          code,
+          host_id: user.id,
+          current_track_id: null,
+          is_playing: false,
+          progress_ms: 0,
+        })
+        .select()
+        .single();
+      
+      if (roomError) throw roomError;
+      
+      // Set local state
+      setRoom(room);
+      setHost(true);
+      setUserId(user.id);
+      setRoomCode(code);
+      
+      // Add host as member
+      const hostMember: RoomMember = {
+        user_id: user.id,
+        display_name: user.display_name || 'Anonymous',
+        avatar_url: user.images?.[0]?.url || null,
+        device_name: 'Web Player',
+        status: 'synced',
+        is_host: true,
+        last_seen: new Date().toISOString(),
+      };
+      
+      setMembers([hostMember]);
+      
+      return code;
+    } catch (err) {
+      console.error('Create room error:', err);
+      setError('Failed to create room');
+      return null;
+    } finally {
+      setIsCreating(false);
+    }
+  }, [user, accessToken, generateRoomCode, setRoom, setHost, setUserId, setRoomCode, setMembers]);
+  
+  // Join an existing room
+  const joinRoom = useCallback(async (code: string): Promise<boolean> => {
+    if (!user || !accessToken) {
+      setError('Not authenticated');
+      return false;
+    }
+    
+    setIsJoining(true);
+    setError(null);
+    
+    try {
+      // Find room by code
+      const { data: room, error: roomError } = await supabase
+        .from('rooms')
+        .select('*')
+        .eq('code', code.toUpperCase())
+        .single();
+      
+      if (roomError || !room) {
+        throw new Error('Room not found');
+      }
+      
+      // Check if room is full (max 2 people)
+      if (room.guest_id && room.guest_id !== user.id) {
+        throw new Error('Room is full');
+      }
+      
+      // Update room with guest ID if not set
+      let updatedRoom = room;
+      if (!room.guest_id) {
+        const { data, error: updateError } = await supabase
+          .from('rooms')
+          .update({ guest_id: user.id })
+          .eq('id', room.id)
+          .select()
+          .single();
+        
+        if (updateError) throw updateError;
+        updatedRoom = data;
+      }
+      
+      // Set local state
+      setRoom(updatedRoom);
+      setHost(updatedRoom.host_id === user.id);
+      setUserId(user.id);
+      setRoomCode(code.toUpperCase());
+      
+      // Get existing members
+      const { data: membersData } = await supabase
+        .from('room_members')
+        .select('*')
+        .eq('room_id', room.id);
+      
+      if (membersData) {
+        const memberList: RoomMember[] = membersData.map((m) => ({
+          user_id: m.user_id,
+          display_name: m.display_name,
+          avatar_url: m.avatar_url,
+          device_name: m.device_name,
+          status: m.status,
+          is_host: m.is_host,
+          last_seen: m.last_seen,
+        }));
+        setMembers(memberList);
+      }
+      
+      // Add current user as member if not already
+      const existingMember = membersData?.find((m) => m.user_id === user.id);
+      if (!existingMember) {
+        const newMember: RoomMember = {
+          user_id: user.id,
+          display_name: user.display_name || 'Anonymous',
+          avatar_url: user.images?.[0]?.url || null,
+          device_name: 'Web Player',
+          status: 'synced',
+          is_host: updatedRoom.host_id === user.id,
+          last_seen: new Date().toISOString(),
+        };
+        
+        await supabase
+          .from('room_members')
+          .insert({
+            room_id: room.id,
+            ...newMember,
+          });
+        
+        addMember(newMember);
+      }
+      
+      return true;
+    } catch (err) {
+      console.error('Join room error:', err);
+      setError(err instanceof Error ? err.message : 'Failed to join room');
+      return false;
+    } finally {
+      setIsJoining(false);
+    }
+  }, [user, accessToken, setRoom, setHost, setUserId, setRoomCode, setMembers, addMember]);
+  
+  // Leave current room
+  const leaveRoom = useCallback(async () => {
+    if (!currentRoom || !userId) return;
+    
+    try {
+      // Remove from room members
+      await supabase
+        .from('room_members')
+        .delete()
+        .eq('room_id', currentRoom.id)
+        .eq('user_id', userId);
+      
+      // If host leaves, delete room (or transfer host)
+      if (isHost) {
+        await supabase
+          .from('rooms')
+          .delete()
+          .eq('id', currentRoom.id);
+      }
+      
+      clearRoom();
+      setSynced(false);
+    } catch (err) {
+      console.error('Leave room error:', err);
+    }
+  }, [currentRoom, userId, isHost, clearRoom, setSynced]);
+  
+  // Update room state (playback info)
+  const updateRoomState = useCallback(async (updates: Partial<Room>) => {
+    if (!currentRoom) return;
+    
+    try {
+      await supabase
+        .from('rooms')
+        .update({ ...updates, updated_at: new Date().toISOString() })
+        .eq('id', currentRoom.id);
+      
+      setRoom({ ...currentRoom, ...updates });
+    } catch (err) {
+      console.error('Update room state error:', err);
+    }
+  }, [currentRoom, setRoom]);
+  
+  // Update member status
+  const updateMemberStatus = useCallback(async (status: RoomMember['status'], deviceName?: string) => {
+    if (!currentRoom || !userId) return;
+    
+    try {
+      await supabase
+        .from('room_members')
+        .update({ 
+          status, 
+          device_name: deviceName,
+          last_seen: new Date().toISOString(),
+        })
+        .eq('room_id', currentRoom.id)
+        .eq('user_id', userId);
+      
+      updateMember(userId, { status, device_name: deviceName, last_seen: new Date().toISOString() });
+    } catch (err) {
+      console.error('Update member status error:', err);
+    }
+  }, [currentRoom, userId, updateMember]);
+  
+  // Get invite link
+  const getInviteLink = useCallback((): string | null => {
+    if (!roomCode) return null;
+    return `${window.location.origin}/room/${roomCode}`;
+  }, [roomCode]);
+  
+  // Copy invite link to clipboard
+  const copyInviteLink = useCallback(async (): Promise<boolean> => {
+    const link = getInviteLink();
+    if (!link) return false;
+    
+    try {
+      await navigator.clipboard.writeText(link);
+      return true;
+    } catch (err) {
+      console.error('Copy link error:', err);
+      return false;
+    }
+  }, [getInviteLink]);
+  
+  return {
+    // State
+    currentRoom,
+    members,
+    isHost,
+    userId,
+    roomCode,
+    isCreating,
+    isJoining,
+    error,
+    
+    // Actions
+    createRoom,
+    joinRoom,
+    leaveRoom,
+    updateRoomState,
+    updateMemberStatus,
+    getInviteLink,
+    copyInviteLink,
+    clearError: () => setError(null),
+  };
+}
