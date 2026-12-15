@@ -13,6 +13,7 @@ export async function GET(request: NextRequest) {
   
   // Detect production (HTTPS) vs development (HTTP)
   const isProduction = baseUrl.startsWith('https://');
+  const cookieDomain = isProduction ? new URL(baseUrl).hostname : undefined;
   
   if (error) {
     console.error('Spotify auth error:', error);
@@ -56,6 +57,7 @@ export async function GET(request: NextRequest) {
       secure: isProduction,
       sameSite: isProduction ? 'none' as const : 'lax' as const,
       path: '/',
+      ...(cookieDomain && { domain: cookieDomain }),
     };
     
     // Set auth cookies

@@ -8,7 +8,11 @@ export async function GET() {
     const authUrl = getAuthUrl(codeChallenge, state);
     
     // Detect production (HTTPS) vs development (HTTP)
-    const isProduction = process.env.NEXT_PUBLIC_REDIRECT_URI?.startsWith('https://');
+    const baseUrl = process.env.NEXT_PUBLIC_REDIRECT_URI?.replace('/api/auth/callback', '') || 'http://127.0.0.1:3000';
+    const isProduction = baseUrl.startsWith('https://');
+    
+    // Extract domain for cookie (e.g., duosync-tau.vercel.app)
+    const cookieDomain = isProduction ? new URL(baseUrl).hostname : undefined;
     
     // Store codeVerifier and state in cookies (non-httpOnly for cross-origin callback)
     const response = NextResponse.redirect(authUrl);
@@ -18,6 +22,7 @@ export async function GET() {
       sameSite: isProduction ? 'none' as const : 'lax' as const,
       maxAge: 60 * 10, // 10 minutes
       path: '/',
+      ...(cookieDomain && { domain: cookieDomain }),
     };
     response.cookies.set('spotify_code_verifier', codeVerifier, cookieOptions);
     response.cookies.set('spotify_auth_state', state, cookieOptions);

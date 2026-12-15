@@ -16,12 +16,14 @@ export async function POST(request: NextRequest) {
     // Detect production from referer or origin
     const origin = request.headers.get('origin') || '';
     const isProduction = origin.startsWith('https://');
+    const cookieDomain = isProduction ? new URL(origin).hostname : undefined;
     
     const cookieOptions = {
       httpOnly: false,
       secure: isProduction,
       sameSite: isProduction ? 'none' as const : 'lax' as const,
       path: '/',
+      ...(cookieDomain && { domain: cookieDomain }),
     };
     
     response.cookies.set('spotify_access_token', tokens.access_token, {
