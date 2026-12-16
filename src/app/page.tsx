@@ -32,7 +32,7 @@ export default function Home() {
     const refreshToken = getCookie('spotify_refresh_token');
     const userStr = getCookie('spotify_user');
     
-    if (accessToken && refreshToken && userStr && !isAuthenticated) {
+    if (accessToken && refreshToken && userStr && !useAuthStore.getState().isAuthenticated) {
       try {
         const user = JSON.parse(decodeURIComponent(userStr));
         setAuth({
@@ -47,7 +47,7 @@ export default function Home() {
       }
     }
     setHydrated(true);
-  }, [isAuthenticated, setAuth]);
+  }, [setAuth]);
   
   // Handle URL room code
   useEffect(() => {
