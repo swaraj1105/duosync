@@ -26,6 +26,7 @@ const LOGIN_ERRORS: Record<string, string> = {
   no_code: 'Spotify did not allow the login. Please try again.',
   token_exchange_failed: 'Could not complete the Spotify login. Please try again.',
   login_failed: 'Could not start the Spotify login. Please try again.',
+  join_failed: 'Could not join this room. It may be full or the invite link may be invalid.',
 };
 
 export function RoomLobby() {
@@ -345,7 +346,7 @@ function RoomView() {
         <div className="flex-1 text-center">
           <h1 className="text-xl font-bold text-white">Room {roomCode}</h1>
           <p className="text-sm text-spotify-lightgray/60">
-            {isHost ? 'You are the host' : 'Joined as guest'}
+            {isHost ? 'You are the host' : 'Joined as a guest'} · {members.length}/5 participants
           </p>
         </div>
         
@@ -416,8 +417,8 @@ function RoomView() {
                 <Share2 className="w-5 h-5 text-spotify-green" />
               </div>
               <div>
-                <p className="text-sm font-medium text-white">Invite a friend</p>
-                <p className="text-xs text-spotify-lightgray/60">Share the code or copy the link</p>
+                <p className="text-sm font-medium text-white">Invite friends</p>
+                <p className="text-xs text-spotify-lightgray/60">Up to 5 people can join this room</p>
               </div>
             </div>
             <div className="flex items-center gap-2">

@@ -6,12 +6,12 @@ const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
 
 export const metadata: Metadata = {
   title: 'DuoSync - Listen Together',
-  description: 'Real-time synchronized Spotify listening for two people',
+  description: 'Real-time synchronized Spotify listening for up to five people',
   keywords: ['spotify', 'music', 'sync', 'listen together', 'party', 'duo'],
   authors: [{ name: 'DuoSync' }],
   openGraph: {
     title: 'DuoSync - Listen Together',
-    description: 'Real-time synchronized Spotify listening for two people',
+    description: 'Real-time synchronized Spotify listening for up to five people',
     type: 'website',
   },
 };

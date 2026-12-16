@@ -1,13 +1,13 @@
 # DuoSync - Real-time Synchronized Spotify Listening
 
-A full-stack, ultra-smooth, real-time synchronized Spotify listening web application designed for two people to listen to music together with shared playback controls and native-app responsiveness.
+A full-stack, ultra-smooth, real-time synchronized Spotify listening web application designed for up to five people to listen to music together with shared playback controls and native-app responsiveness.
 
 ## Features
 
 - 🎵 **Real-time Sync** - Sub-50ms latency using Supabase Realtime Broadcast + Presence
 - 🎧 **Spotify Web Playback SDK** - Native browser playback with automatic device transfer
 - 🔐 **PKCE OAuth 2.0** - Secure authentication with automatic token refresh
-- 👥 **Private 2-Person Rooms** - 6-character codes or 1-click invite links
+- 👥 **Private 5-Person Rooms** - 6-character codes or 1-click invite links
 - ⚡ **Optimistic UI** - 0ms local feedback with Zustand state management
 - 🎨 **Ambient Glow** - Dynamic background colors from album artwork
 - 📱 **Mobile-First** - Responsive design with wake lock support
@@ -65,10 +65,11 @@ Required scopes (automatically requested):
 
 1. Create a new project at [Supabase](https://supabase.com/)
 2. Go to SQL Editor and run the schema from `supabase-schema.sql`
-3. Enable Realtime for `rooms` and `room_members` tables:
+3. Run `supabase-migration-multi-guest-rooms.sql` in the SQL Editor to enable up to five participants per room. Run this migration on existing projects too.
+4. Enable Realtime for `rooms` and `room_members` tables:
    - Go to Database → Replication
    - Enable replication for both tables
-4. Copy Project URL and Anon Key to `.env.local`
+5. Copy Project URL and Anon Key to `.env.local`
 
 ### 5. Run Development Server
 
