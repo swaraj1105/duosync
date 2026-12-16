@@ -176,15 +176,16 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
         initial={{ scale: 0.9, y: 20 }}
         animate={{ scale: 1, y: 0 }}
         exit={{ scale: 0.9, y: 20 }}
-        className="bg-spotify-gray rounded-2xl w-full max-w-2xl max-h-[80vh] flex flex-col border border-white/10 shadow-2xl"
+        className="bg-spotify-gray rounded-2xl w-full max-w-2xl max-h-[calc(100dvh-2rem)] sm:max-h-[80vh] flex flex-col border border-white/10 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center gap-3 p-4 border-b border-white/10">
           <motion.button
             whileTap={{ scale: 0.9 }}
-            className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+            className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
             onClick={onClose}
+            aria-label="Close search"
           >
             <X className="w-5 h-5" />
           </motion.button>
@@ -207,12 +208,13 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
             {query && (
               <motion.button
                 whileTap={{ scale: 0.9 }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-spotify-lightgray/50 hover:text-white hover:bg-white/10"
+                className="absolute right-1 top-1/2 -translate-y-1/2 w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/50 hover:text-white hover:bg-white/10"
                 onClick={(e) => {
                   e.stopPropagation();
                   setQuery('');
                   setSelectedIndex(-1);
                 }}
+                aria-label="Clear search"
               >
                 <X className="w-4 h-4" />
               </motion.button>
@@ -223,7 +225,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
         {/* Results */}
         <div
           ref={resultsRef}
-          className="flex-1 overflow-y-auto p-4"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 sm:p-4"
         >
           {isSearching && (
             <motion.div
@@ -277,7 +279,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 20 }}
                 transition={{ delay: index * 0.02 }}
-                className={`flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 transition-colors cursor-pointer ${
+                className={`flex items-center gap-2 sm:gap-3 p-2 sm:p-3 rounded-xl hover:bg-white/5 transition-colors cursor-pointer ${
                   index === selectedIndex ? 'bg-white/10 outline outline-1 outline-spotify-green' : ''
                 }`}
                 onClick={() => handlePlayNow(track)}
@@ -286,15 +288,15 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
                 <img
                   src={track.album.images[1]?.url || track.album.images[0]?.url}
                   alt=""
-                  className="w-12 h-12 rounded object-cover"
+                  className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded object-cover"
                 />
                 <div className="flex-1 min-w-0">
                   <p className="text-white font-medium truncate">{track.name}</p>
-                  <p className="text-spotify-lightgray/60 text-sm truncate">
+                  <p className="text-spotify-lightgray/60 text-xs sm:text-sm truncate">
                     {track.artists.map(a => a.name).join(', ')} · {track.album.name}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 text-spotify-lightgray/60 text-sm">
+                <div className="hidden sm:flex items-center gap-2 text-spotify-lightgray/60 text-sm">
                   <span className="flex items-center gap-1">
                     <Clock className="w-3.5 h-3.5" />
                     {formatDuration(track.duration_ms)}
@@ -303,7 +305,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
                 <motion.button
                   whileTap={{ scale: 0.9 }}
                   whileHover={{ scale: 1.1 }}
-                  className="p-2 rounded-full text-spotify-lightgray/50 hover:text-spotify-green hover:bg-white/10 transition-colors"
+                  className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray/50 hover:text-spotify-green hover:bg-white/10 transition-colors"
                   aria-label={`Add ${track.name} to queue`}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -315,7 +317,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
                 <motion.button
                   whileTap={{ scale: 0.9 }}
                   whileHover={{ scale: 1.1 }}
-                  className="p-2 rounded-full text-spotify-green hover:bg-white/10 transition-colors"
+                  className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-green hover:bg-white/10 transition-colors"
                   aria-label={`Play ${track.name} now`}
                   onClick={(e) => {
                     e.stopPropagation();
