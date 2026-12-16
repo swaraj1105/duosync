@@ -205,7 +205,7 @@ export function PlaylistBrowser({
           {playlistTracks.map((track, index) => (
             <div
               key={`${selectedPlaylist.id}-${track.id}-${index}`}
-              className="flex items-center gap-2 p-2 rounded-xl hover:bg-white/5"
+              className="grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1 p-2 rounded-xl hover:bg-white/5 sm:flex sm:gap-2"
             >
               <img
                 src={track.album.images[0]?.url || '/placeholder-album.png'}
@@ -218,22 +218,24 @@ export function PlaylistBrowser({
                   {track.artists.map((artist) => artist.name).join(', ')}
                 </p>
               </div>
-              <button
-                type="button"
-                className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray hover:text-spotify-green hover:bg-white/10"
-                onClick={() => onAddTrack(track)}
-                aria-label={`Add ${track.name} to queue`}
-              >
-                <Plus className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-green hover:bg-white/10"
-                onClick={() => onPlayTrack(track)}
-                aria-label={`Play ${track.name} for the room`}
-              >
-                <Play className="w-5 h-5 fill-current" />
-              </button>
+              <div className="col-span-2 flex justify-end gap-1 sm:ml-auto">
+                <button
+                  type="button"
+                  className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray hover:text-spotify-green hover:bg-white/10"
+                  onClick={() => onAddTrack(track)}
+                  aria-label={`Add ${track.name} to queue`}
+                >
+                  <Plus className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-green hover:bg-white/10"
+                  onClick={() => onPlayTrack(track)}
+                  aria-label={`Play ${track.name} for the room`}
+                >
+                  <Play className="w-5 h-5 fill-current" />
+                </button>
+              </div>
             </div>
           ))}
 
