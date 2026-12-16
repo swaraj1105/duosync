@@ -9,7 +9,6 @@ interface AuthState {
   expiresAt: number | null;
   codeVerifier: string | null;
   isAuthenticated: boolean;
-  isPremium: boolean;
   
   setAuth: (tokens: TokenResponse, user: SpotifyUser) => void;
   updateTokens: (tokens: TokenResponse) => void;
@@ -27,17 +26,15 @@ export const useAuthStore = create<AuthState>()(
       expiresAt: null,
       codeVerifier: null,
       isAuthenticated: false,
-      isPremium: false,
       
       setAuth: (tokens, user) => {
         const expiresAt = Date.now() + tokens.expires_in * 1000;
         set({
           user,
           accessToken: tokens.access_token,
-          refreshToken: tokens.refresh_token,
+          refreshToken: tokens.refresh_token ?? null,
           expiresAt,
           isAuthenticated: true,
-          isPremium: user.product === 'premium',
         });
       },
       
@@ -45,7 +42,7 @@ export const useAuthStore = create<AuthState>()(
         const expiresAt = Date.now() + tokens.expires_in * 1000;
         set({
           accessToken: tokens.access_token,
-          refreshToken: tokens.refresh_token,
+          refreshToken: tokens.refresh_token || get().refreshToken,
           expiresAt,
         });
       },
@@ -62,8 +59,12 @@ export const useAuthStore = create<AuthState>()(
           expiresAt: null,
           codeVerifier: null,
           isAuthenticated: false,
-          isPremium: false,
         });
+        if (typeof window !== 'undefined') {
+          void fetch('/api/auth/logout', { method: 'POST' }).catch((error) => {
+            console.error('Logout cookie cleanup failed:', error);
+          });
+        }
       },
       
       isTokenExpired: () => {
@@ -81,7 +82,6 @@ export const useAuthStore = create<AuthState>()(
         refreshToken: state.refreshToken,
         expiresAt: state.expiresAt,
         isAuthenticated: state.isAuthenticated,
-        isPremium: state.isPremium,
       }),
     }
   )

@@ -11,23 +11,13 @@ import {
   Repeat,
   Volume2,
   VolumeX,
-  Heart,
   Mic,
   ListMusic,
   Search,
   MoreHorizontal,
-  Monitor,
-  Smartphone,
-  Tablet,
-  Speaker,
-  Headphones,
-  Tv,
-  Gamepad2,
-  Cast,
   Music,
 } from 'lucide-react';
 import { useSpotifyPlayer } from '@/hooks/useSpotifyPlayer';
-import { usePlayerStore } from '@/stores/playerStore';
 import { useRoomStore } from '@/stores/roomStore';
 import type { SpotifyTrack } from '@/types';
 
@@ -36,32 +26,6 @@ const formatTime = (ms: number): string => {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-};
-
-const getDeviceIcon = (deviceType: string) => {
-  switch (deviceType?.toLowerCase()) {
-    case 'mobile':
-    case 'smartphone':
-      return <Smartphone className="w-4 h-4" />;
-    case 'tablet':
-      return <Tablet className="w-4 h-4" />;
-    case 'computer':
-    case 'desktop':
-      return <Monitor className="w-4 h-4" />;
-    case 'speaker':
-      return <Speaker className="w-4 h-4" />;
-    case 'headphones':
-      return <Headphones className="w-4 h-4" />;
-    case 'tv':
-      return <Tv className="w-4 h-4" />;
-    case 'cast':
-    case 'cast_video':
-      return <Cast className="w-4 h-4" />;
-    case 'game_console':
-      return <Gamepad2 className="w-4 h-4" />;
-    default:
-      return <Smartphone className="w-4 h-4" />;
-  }
 };
 
 function PartnerBadge({ name, avatar, status, device }: {
@@ -107,8 +71,6 @@ export function Player() {
     volume,
     shuffle,
     repeat,
-    deviceId,
-    deviceName,
     queue,
     partnerConnected,
     partnerName,
@@ -125,50 +87,140 @@ export function Player() {
     toggleShuffle,
     toggleRepeat,
     queueTrack,
+    removeQueuedTrack,
+    reorderQueuedTracks,
+    clearQueuedTracks,
     initializePlayer,
   } = useSpotifyPlayer();
   
-  const { toasts, addToast, removeToast, removeFromQueue, clearQueue } = usePlayerStore();
   const { userId } = useRoomStore();
   const [isVolumeOpen, setIsVolumeOpen] = useState(false);
   const [isQueueOpen, setIsQueueOpen] = useState(false);
-  const [isDeviceMenuOpen, setIsDeviceMenuOpen] = useState(false);
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
   const progressRef = useRef<HTMLDivElement>(null);
+  const isProgressDraggingRef = useRef(false);
   const volumeRef = useRef<HTMLDivElement>(null);
+  const isVolumeDraggingRef = useRef(false);
   
   // Initialize player on mount
   useEffect(() => {
     initializePlayer();
   }, [initializePlayer]);
   
-  // Handle progress bar click
-  const handleProgressClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!progressRef.current) return;
+  const getProgressAtPointer = (clientX: number) => {
+    if (!progressRef.current || durationMs <= 0) return null;
     const rect = progressRef.current.getBoundingClientRect();
-    const percent = (e.clientX - rect.left) / rect.width;
-    const positionMs = Math.min(Math.max(percent * durationMs, 0), durationMs);
+    if (rect.width === 0) return null;
+    const percent = Math.min(Math.max((clientX - rect.left) / rect.width, 0), 1);
+    return percent * durationMs;
+  };
+
+  const handleProgressPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const positionMs = getProgressAtPointer(e.clientX);
+    if (positionMs === null) return;
+
+    e.preventDefault();
+    isProgressDraggingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setHoverProgress(positionMs);
+  };
+
+  const handleProgressPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const positionMs = getProgressAtPointer(e.clientX);
+    if (positionMs === null) return;
+    if (isProgressDraggingRef.current || e.pointerType === 'mouse') {
+      setHoverProgress(positionMs);
+    }
+  };
+
+  const handleProgressPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isProgressDraggingRef.current) return;
+
+    isProgressDraggingRef.current = false;
+    const positionMs = getProgressAtPointer(e.clientX);
+    setHoverProgress(null);
+    if (positionMs !== null) seek(positionMs);
+  };
+
+  const handleProgressPointerCancel = () => {
+    isProgressDraggingRef.current = false;
+    setHoverProgress(null);
+  };
+
+  const handleProgressKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    let positionMs: number;
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'ArrowDown':
+        positionMs = Math.max(progressMs - 5000, 0);
+        break;
+      case 'ArrowRight':
+      case 'ArrowUp':
+        positionMs = Math.min(progressMs + 5000, durationMs);
+        break;
+      case 'Home':
+        positionMs = 0;
+        break;
+      case 'End':
+        positionMs = durationMs;
+        break;
+      default:
+        return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
     seek(positionMs);
   };
   
-  // Handle progress bar hover
-  const handleProgressHover = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!progressRef.current) return;
-    const rect = progressRef.current.getBoundingClientRect();
-    const percent = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0), 1);
-    setHoverProgress(percent * durationMs);
-  };
-  
-  const handleProgressLeave = () => {
-    setHoverProgress(null);
-  };
-  
   // Handle volume slider
-  const handleVolumeClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleVolumePointer = (clientX: number) => {
     if (!volumeRef.current) return;
     const rect = volumeRef.current.getBoundingClientRect();
-    const percent = 1 - (e.clientY - rect.top) / rect.height;
+    if (rect.width === 0) return;
+    const percent = (clientX - rect.left) / rect.width;
     const newVolume = Math.min(Math.max(percent * 100, 0), 100);
+    changeVolume(newVolume);
+  };
+
+  const handleVolumePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    isVolumeDraggingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    handleVolumePointer(e.clientX);
+  };
+
+  const handleVolumePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isVolumeDraggingRef.current) handleVolumePointer(e.clientX);
+  };
+
+  const stopVolumeDragging = () => {
+    isVolumeDraggingRef.current = false;
+  };
+
+  const handleVolumeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    let newVolume: number;
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'ArrowDown':
+        newVolume = Math.max(volume - 10, 0);
+        break;
+      case 'ArrowRight':
+      case 'ArrowUp':
+        newVolume = Math.min(volume + 10, 100);
+        break;
+      case 'Home':
+        newVolume = 0;
+        break;
+      case 'End':
+        newVolume = 100;
+        break;
+      default:
+        return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
     changeVolume(newVolume);
   };
   
@@ -229,16 +281,6 @@ export function Player() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isPlaying, progressMs, durationMs, volume, play, pause, seek, next, previous, changeVolume, toggleShuffle, toggleRepeat]);
   
-  // Toast notifications
-  useEffect(() => {
-    if (toasts.length > 0) {
-      const timer = setTimeout(() => {
-        removeToast(toasts[0].id);
-      }, toasts[0].duration || 3000);
-      return () => clearTimeout(timer);
-    }
-  }, [toasts, removeToast]);
-  
   if (!currentTrack) {
     return (
       <motion.div
@@ -286,7 +328,7 @@ export function Player() {
       
       {/* Album Art & Track Info */}
       <motion.div
-        className="flex-1 flex flex-col items-center justify-center p-8 relative z-10"
+        className="flex-1 flex flex-col items-center justify-center p-4 sm:p-8 relative z-10"
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={{ duration: 0.5, delay: 0.1 }}
@@ -301,7 +343,7 @@ export function Player() {
             transition={{ duration: 0.4, ease: 'easeOut' }}
           >
             {/* Album Art */}
-            <div className="relative w-64 h-64 sm:w-72 sm:h-72 md:w-80 md:h-80 rounded-xl overflow-hidden shadow-2xl">
+            <div className="relative w-[min(64vw,16rem)] h-[min(64vw,16rem)] sm:w-72 sm:h-72 md:w-80 md:h-80 rounded-xl overflow-hidden shadow-2xl">
               <img
                 src={currentTrack.album.images[0]?.url || '/placeholder-album.png'}
                 alt={currentTrack.album.name}
@@ -380,13 +422,27 @@ export function Player() {
       )}
       
       {/* Progress Bar */}
-      <div className="px-8 pb-4 relative z-10">
+      <div className="px-3 sm:px-8 pb-4 relative z-10">
         <div
           ref={progressRef}
-          className="relative h-1.5 rounded-full bg-spotify-gray cursor-pointer"
-          onClick={handleProgressClick}
-          onMouseMove={handleProgressHover}
-          onMouseLeave={handleProgressLeave}
+          role="slider"
+          aria-label="Playback position"
+          aria-orientation="horizontal"
+          aria-valuemin={0}
+          aria-valuemax={durationMs}
+          aria-valuenow={progressMs}
+          aria-valuetext={`${formatTime(progressMs)} of ${formatTime(durationMs)}`}
+          tabIndex={0}
+          className="relative h-1.5 rounded-full bg-spotify-gray cursor-pointer touch-none"
+          onPointerDown={handleProgressPointerDown}
+          onPointerMove={handleProgressPointerMove}
+          onPointerUp={handleProgressPointerUp}
+          onPointerCancel={handleProgressPointerCancel}
+          onLostPointerCapture={handleProgressPointerCancel}
+          onPointerLeave={() => {
+            if (!isProgressDraggingRef.current) setHoverProgress(null);
+          }}
+          onKeyDown={handleProgressKeyDown}
         >
           {/* Background progress */}
           <div
@@ -453,10 +509,10 @@ export function Player() {
       </div>
       
       {/* Controls */}
-      <div className="px-8 pb-8 relative z-10">
+      <div className="px-3 sm:px-8 pb-4 sm:pb-8 relative z-10">
         <div className="flex flex-col items-center gap-4">
           {/* Main Controls */}
-          <div className="flex items-center gap-6">
+          <div className="flex items-center gap-2 sm:gap-6">
             {/* Shuffle */}
             <motion.button
               whileTap={{ scale: 0.9 }}
@@ -526,58 +582,8 @@ export function Player() {
           
           {/* Secondary Controls */}
           <div className="flex items-center gap-4 w-full max-w-2xl justify-between">
-            {/* Left side - Devices, Like, Queue */}
+            {/* Queue */}
             <div className="flex items-center gap-2">
-              {/* Device Menu */}
-              <div className="relative">
-                <motion.button
-                  whileTap={{ scale: 0.9 }}
-                  whileHover={{ scale: 1.1 }}
-                  className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10 transition-colors"
-                  onClick={() => setIsDeviceMenuOpen(!isDeviceMenuOpen)}
-                  aria-label="Select device"
-                >
-                  {getDeviceIcon(deviceName || '')}
-                </motion.button>
-                
-                {isDeviceMenuOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
-                    className="absolute bottom-full right-0 mb-2 w-48 bg-spotify-gray rounded-xl shadow-2xl py-2 border border-white/10 z-50"
-                  >
-                    <div className="px-3 py-2 text-xs text-spotify-lightgray/70 border-b border-white/10">
-                      Select a device
-                    </div>
-                    <button
-                      className="w-full px-3 py-2 text-left text-sm text-white hover:bg-white/10 flex items-center gap-3"
-                      onClick={() => setIsDeviceMenuOpen(false)}
-                    >
-                      <Monitor className="w-5 h-5" />
-                      <span>Web Player (This Browser)</span>
-                    </button>
-                    <button
-                      className="w-full px-3 py-2 text-left text-sm text-spotify-lightgray hover:text-white hover:bg-white/10 flex items-center gap-3"
-                      onClick={() => setIsDeviceMenuOpen(false)}
-                    >
-                      <Smartphone className="w-5 h-5" />
-                      <span>Open in Spotify App</span>
-                    </button>
-                  </motion.div>
-                )}
-              </div>
-              
-              {/* Like Button */}
-              <motion.button
-                whileTap={{ scale: 0.9 }}
-                whileHover={{ scale: 1.1 }}
-                className="p-2 rounded-full text-spotify-lightgray/70 hover:text-spotify-green hover:bg-white/10 transition-colors"
-                aria-label="Add to liked songs"
-              >
-                <Heart className="w-5 h-5" />
-              </motion.button>
-              
               {/* Queue Button */}
               <motion.button
                 whileTap={{ scale: 0.9 }}
@@ -616,8 +622,21 @@ export function Player() {
                 >
                   <div
                     ref={volumeRef}
-                    className="w-32 h-2 bg-spotify-gray rounded-full cursor-pointer relative"
-                    onClick={handleVolumeClick}
+                    role="slider"
+                    aria-label="Volume"
+                    aria-orientation="horizontal"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={volume}
+                    aria-valuetext={`${volume}%`}
+                    tabIndex={0}
+                    className="w-32 h-2 bg-spotify-gray rounded-full cursor-pointer relative touch-none"
+                    onPointerDown={handleVolumePointerDown}
+                    onPointerMove={handleVolumePointerMove}
+                    onPointerUp={stopVolumeDragging}
+                    onPointerCancel={stopVolumeDragging}
+                    onLostPointerCapture={stopVolumeDragging}
+                    onKeyDown={handleVolumeKeyDown}
                   >
                     <div
                       className="absolute top-0 left-0 h-full rounded-full bg-spotify-green"
@@ -694,7 +713,7 @@ export function Player() {
                     <motion.button
                       whileTap={{ scale: 0.9 }}
                       className="p-1 rounded text-spotify-lightgray/50 hover:text-red-500 hover:bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity"
-                      onClick={() => removeFromQueue(track.id)}
+                      onClick={() => removeQueuedTrack(track.id)}
                     >
                       <MoreHorizontal className="w-4 h-4" />
                     </motion.button>
@@ -709,7 +728,7 @@ export function Player() {
               <motion.button
                 whileTap={{ scale: 0.98 }}
                 className="w-full py-2 px-4 bg-spotify-gray rounded-lg text-white text-sm font-medium hover:bg-white/10 transition-colors"
-                onClick={() => { clearQueue(); setIsQueueOpen(false); }}
+                onClick={() => { clearQueuedTracks(); setIsQueueOpen(false); }}
               >
                 Clear Queue
               </motion.button>
@@ -718,32 +737,6 @@ export function Player() {
         </motion.div>
       )}
       
-      {/* Toast Notifications */}
-      <AnimatePresence>
-        {toasts.map((toast) => (
-          <motion.div
-            key={toast.id}
-            initial={{ opacity: 0, y: 50, x: 50 }}
-            animate={{ opacity: 1, y: 0, x: 0 }}
-            exit={{ opacity: 0, y: -20, x: 50 }}
-            className={`fixed bottom-8 right-8 px-4 py-3 rounded-lg shadow-xl text-sm font-medium z-50 flex items-center gap-2 max-w-sm ${
-              toast.type === 'success' ? 'bg-green-600' :
-              toast.type === 'error' ? 'bg-red-600' :
-              toast.type === 'warning' ? 'bg-yellow-600' :
-              'bg-blue-600'
-            }`}
-          >
-            <span className="flex-1">{toast.message}</span>
-            <motion.button
-              whileTap={{ scale: 0.8 }}
-              onClick={() => removeToast(toast.id)}
-              className="p-1 rounded hover:bg-white/20"
-            >
-              <MoreHorizontal className="w-4 h-4" />
-            </motion.button>
-          </motion.div>
-        ))}
-      </AnimatePresence>
     </motion.div>
   );
 }

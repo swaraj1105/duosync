@@ -30,6 +30,10 @@ export async function POST(request: NextRequest) {
       ...cookieOptions,
       maxAge: tokens.expires_in,
     });
+    response.cookies.set('spotify_access_token_expires_at', String(Date.now() + tokens.expires_in * 1000), {
+      ...cookieOptions,
+      maxAge: tokens.expires_in,
+    });
     
     if (tokens.refresh_token) {
       response.cookies.set('spotify_refresh_token', tokens.refresh_token, {

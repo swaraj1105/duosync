@@ -5,12 +5,14 @@ import { useAuthStore } from '@/stores/authStore';
 import { useRoomStore } from '@/stores/roomStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { supabase } from '@/lib/supabase';
+import { getTrack } from '@/lib/spotify';
 import type { Room, RoomMember } from '@/types';
 
 export function useRoomSync() {
   const { user, accessToken } = useAuthStore();
-  const { currentRoom, members, isHost, userId, roomCode, setRoom, setMembers, addMember, removeMember, updateMember, setHost, setUserId, setRoomCode, clearRoom } = useRoomStore();
-  const { setSynced } = usePlayerStore();
+  const { currentRoom, members, isHost, userId, roomCode, setRoom, setMembers, removeMember, updateMember, setHost, setUserId, setRoomCode, clearRoom } = useRoomStore();
+  const currentRoomId = currentRoom?.id;
+  const { setSynced, setCurrentTrack, setPlaybackState } = usePlayerStore();
   const [isCreating, setIsCreating] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +73,13 @@ export function useRoomSync() {
       };
       
       setMembers([hostMember]);
+
+      await supabase
+        .from('room_members')
+        .insert({
+          room_id: room.id,
+          ...hostMember,
+        });
       
       return code;
     } catch (err) {
@@ -93,50 +102,81 @@ export function useRoomSync() {
     setError(null);
     
     try {
-      // Find room by code
-      const { data: room, error: roomError } = await supabase
-        .from('rooms')
-        .select('*')
-        .eq('code', code.toUpperCase())
-        .single();
-      
-      if (roomError || !room) {
-        throw new Error('Room not found');
+      const { data: updatedRoom, error: joinError } = await supabase
+        .rpc('join_room_with_capacity', {
+          p_code: code.toUpperCase(),
+          p_user_id: user.id,
+          p_display_name: user.display_name || 'Anonymous',
+          p_avatar_url: user.images?.[0]?.url || null,
+          p_device_name: 'Web Player',
+        })
+        .single()
+        .overrideTypes<Room>();
+      if (joinError) {
+        if (joinError.message.includes('Room is full')) {
+          throw new Error('Room is full. Rooms can have up to five people.');
+        }
+        if (joinError.message.includes('Room not found')) {
+          throw new Error('Room not found');
+        }
+        if (joinError.message.includes('join_room_with_capacity')) {
+          throw new Error('Run supabase-migration-multi-guest-rooms.sql in Supabase before joining.');
+        }
+        throw joinError;
       }
-      
-      // Check if room is full (max 2 people)
-      if (room.guest_id && room.guest_id !== user.id) {
-        throw new Error('Room is full');
-      }
-      
-      // Update room with guest ID if not set
-      let updatedRoom = room;
-      if (!room.guest_id) {
-        const { data, error: updateError } = await supabase
-          .from('rooms')
-          .update({ guest_id: user.id })
-          .eq('id', room.id)
-          .select()
-          .single();
-        
-        if (updateError) throw updateError;
-        updatedRoom = data;
-      }
+      if (!updatedRoom) throw new Error('Room not found');
       
       // Set local state
       setRoom(updatedRoom);
       setHost(updatedRoom.host_id === user.id);
       setUserId(user.id);
       setRoomCode(code.toUpperCase());
+      setCurrentTrack(null);
+      setPlaybackState({ is_playing: false, progress_ms: 0 });
+
+      if (updatedRoom.current_track_id) {
+        try {
+          const track = await getTrack(accessToken, updatedRoom.current_track_id);
+          const updatedAt = Date.parse(updatedRoom.updated_at);
+          const elapsedMs = updatedRoom.is_playing && Number.isFinite(updatedAt)
+            ? Math.max(0, Date.now() - updatedAt)
+            : 0;
+          const progressMs = Math.min(
+            track.duration_ms,
+            Math.max(0, updatedRoom.progress_ms + elapsedMs)
+          );
+          const isPlaying = updatedRoom.is_playing && progressMs < track.duration_ms;
+          setCurrentTrack(track);
+          setPlaybackState({
+            is_playing: isPlaying,
+            progress_ms: progressMs,
+          });
+        } catch (snapshotError) {
+          console.error('Failed to restore room playback snapshot:', snapshotError);
+        }
+      }
       
       // Get existing members
-      const { data: membersData } = await supabase
+      const { data: membersData, error: membersError } = await supabase
         .from('room_members')
         .select('*')
-        .eq('room_id', room.id);
+        .eq('room_id', updatedRoom.id);
       
-      if (membersData) {
-        const memberList: RoomMember[] = membersData.map((m) => ({
+      const selfMember: RoomMember = {
+        user_id: user.id,
+        display_name: user.display_name || 'Anonymous',
+        avatar_url: user.images?.[0]?.url || null,
+        device_name: 'Web Player',
+        status: 'synced',
+        is_host: updatedRoom.host_id === user.id,
+        last_seen: new Date().toISOString(),
+      };
+
+      if (membersError) {
+        console.error('Failed to load room members:', membersError);
+        setMembers([selfMember]);
+      } else {
+        const memberList: RoomMember[] = (membersData ?? []).map((m) => ({
           user_id: m.user_id,
           display_name: m.display_name,
           avatar_url: m.avatar_url,
@@ -145,30 +185,10 @@ export function useRoomSync() {
           is_host: m.is_host,
           last_seen: m.last_seen,
         }));
+        if (!memberList.some((member) => member.user_id === user.id)) {
+          memberList.push(selfMember);
+        }
         setMembers(memberList);
-      }
-      
-      // Add current user as member if not already
-      const existingMember = membersData?.find((m) => m.user_id === user.id);
-      if (!existingMember) {
-        const newMember: RoomMember = {
-          user_id: user.id,
-          display_name: user.display_name || 'Anonymous',
-          avatar_url: user.images?.[0]?.url || null,
-          device_name: 'Web Player',
-          status: 'synced',
-          is_host: updatedRoom.host_id === user.id,
-          last_seen: new Date().toISOString(),
-        };
-        
-        await supabase
-          .from('room_members')
-          .insert({
-            room_id: room.id,
-            ...newMember,
-          });
-        
-        addMember(newMember);
       }
       
       return true;
@@ -179,7 +199,7 @@ export function useRoomSync() {
     } finally {
       setIsJoining(false);
     }
-  }, [user, accessToken, setRoom, setHost, setUserId, setRoomCode, setMembers, addMember]);
+  }, [user, accessToken, setRoom, setHost, setUserId, setRoomCode, setCurrentTrack, setPlaybackState, setMembers]);
   
   // Leave current room
   const leaveRoom = useCallback(async () => {
@@ -199,6 +219,12 @@ export function useRoomSync() {
           .from('rooms')
           .delete()
           .eq('id', currentRoom.id);
+      } else {
+        await supabase
+          .from('rooms')
+          .update({ guest_id: null })
+          .eq('id', currentRoom.id)
+          .eq('guest_id', userId);
       }
       
       clearRoom();
@@ -213,12 +239,14 @@ export function useRoomSync() {
     if (!currentRoom) return;
     
     try {
-      await supabase
+      const updatedAt = new Date().toISOString();
+      const { error: updateError } = await supabase
         .from('rooms')
-        .update({ ...updates, updated_at: new Date().toISOString() })
+        .update({ ...updates, updated_at: updatedAt })
         .eq('id', currentRoom.id);
+      if (updateError) throw updateError;
       
-      setRoom({ ...currentRoom, ...updates });
+      setRoom({ ...currentRoom, ...updates, updated_at: updatedAt });
     } catch (err) {
       console.error('Update room state error:', err);
     }
@@ -226,24 +254,26 @@ export function useRoomSync() {
   
   // Update member status
   const updateMemberStatus = useCallback(async (status: RoomMember['status'], deviceName?: string) => {
-    if (!currentRoom || !userId) return;
+    if (!currentRoomId || !userId) return;
     
     try {
-      await supabase
+      const lastSeen = new Date().toISOString();
+      const { error: updateError } = await supabase
         .from('room_members')
         .update({ 
           status, 
           device_name: deviceName,
-          last_seen: new Date().toISOString(),
+          last_seen: lastSeen,
         })
-        .eq('room_id', currentRoom.id)
+        .eq('room_id', currentRoomId)
         .eq('user_id', userId);
+      if (updateError) throw updateError;
       
-      updateMember(userId, { status, device_name: deviceName, last_seen: new Date().toISOString() });
+      updateMember(userId, { status, device_name: deviceName, last_seen: lastSeen });
     } catch (err) {
       console.error('Update member status error:', err);
     }
-  }, [currentRoom, userId, updateMember]);
+  }, [currentRoomId, userId, updateMember]);
   
   // Get invite link
   const getInviteLink = useCallback((): string | null => {

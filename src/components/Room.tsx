@@ -26,10 +26,11 @@ const LOGIN_ERRORS: Record<string, string> = {
   no_code: 'Spotify did not allow the login. Please try again.',
   token_exchange_failed: 'Could not complete the Spotify login. Please try again.',
   login_failed: 'Could not start the Spotify login. Please try again.',
+  join_failed: 'Could not join this room. It may be full or the invite link may be invalid.',
 };
 
 export function RoomLobby() {
-  const { user, isAuthenticated } = useAuthStore();
+  const { isAuthenticated } = useAuthStore();
   const { currentRoom, isHost, roomCode, members, isCreating, isJoining, error, createRoom, joinRoom, leaveRoom, copyInviteLink, getInviteLink, clearError } = useRoomSync();
   const { resetPlayer } = usePlayerStore();
   
@@ -108,23 +109,6 @@ export function RoomLobby() {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
     >
-      {/* Header */}
-      <header className="px-6 py-4 flex items-center justify-between border-b border-white/10">
-        <h1 className="text-2xl font-bold bg-gradient-to-r from-spotify-green to-green-400 bg-clip-text text-transparent">
-          DuoSync
-        </h1>
-        <div className="flex items-center gap-4">
-          {user?.images?.[0]?.url && (
-            <img
-              src={user.images[0].url}
-              alt={user.display_name || 'User'}
-              className="w-8 h-8 rounded-full"
-            />
-          )}
-          <span className="text-sm text-spotify-lightgray">{user?.display_name || 'User'}</span>
-        </div>
-      </header>
-      
       {/* Main Content */}
       <main className="flex-1 flex items-center justify-center p-8">
         <motion.div
@@ -233,8 +217,9 @@ export function RoomLobby() {
                 <h2 className="text-xl font-bold text-white">Join Room</h2>
                 <motion.button
                   whileTap={{ scale: 0.9 }}
-                  className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+                  className="w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
                   onClick={() => setShowJoinModal(false)}
+                  aria-label="Close join room dialog"
                 >
                   <X className="w-5 h-5" />
                 </motion.button>
@@ -299,10 +284,21 @@ export function RoomLobby() {
 }
 
 function RoomView() {
-  const { currentRoom, roomCode, members, isHost, leaveRoom, copyInviteLink, getInviteLink } = useRoomSync();
+  const { currentRoom, roomCode, members, isHost, userId, leaveRoom, copyInviteLink, getInviteLink, updateMemberStatus } = useRoomSync();
   const { resetPlayer } = usePlayerStore();
   const [showInviteLink, setShowInviteLink] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!currentRoom?.id || !userId) return;
+
+    const heartbeat = () => {
+      void updateMemberStatus('synced', 'Web Player');
+    };
+    heartbeat();
+    const interval = window.setInterval(heartbeat, 30000);
+    return () => window.clearInterval(interval);
+  }, [currentRoom?.id, userId, updateMemberStatus]);
   
   const handleLeave = async () => {
     await leaveRoom();
@@ -325,8 +321,9 @@ function RoomView() {
       <header className="px-6 py-4 flex items-center justify-between border-b border-white/10">
         <motion.button
           whileTap={{ scale: 0.95 }}
-          className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+          className="w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
           onClick={handleLeave}
+          aria-label="Leave room"
         >
           <ArrowLeft className="w-5 h-5" />
         </motion.button>
@@ -334,14 +331,15 @@ function RoomView() {
         <div className="flex-1 text-center">
           <h1 className="text-xl font-bold text-white">Room {roomCode}</h1>
           <p className="text-sm text-spotify-lightgray/60">
-            {isHost ? 'You are the host' : 'Joined as guest'}
+            {isHost ? 'You are the host' : 'Joined as a guest'} · {members.length}/5 participants
           </p>
         </div>
         
         <motion.button
           whileTap={{ scale: 0.95 }}
-          className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+          className="w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
           onClick={() => setShowInviteLink(true)}
+          aria-label="Invite friends"
         >
           <Share2 className="w-5 h-5" />
         </motion.button>
@@ -363,12 +361,12 @@ function RoomView() {
                   <img
                     src={member.avatar_url}
                     alt={member.display_name}
-                    className="w-16 h-16 rounded-full border-2 ${
+                    className={`w-16 h-16 rounded-full border-2 ${
                       member.status === 'synced' ? 'border-spotify-green' :
                       member.status === 'searching' ? 'border-yellow-500' :
                       member.status === 'buffering' ? 'border-blue-500' :
                       'border-gray-500'
-                    }"
+                    }`}
                   />
                 ) : (
                   <div className="w-16 h-16 rounded-full border-2 border-white/20 flex items-center justify-center bg-spotify-dark">
@@ -405,15 +403,16 @@ function RoomView() {
                 <Share2 className="w-5 h-5 text-spotify-green" />
               </div>
               <div>
-                <p className="text-sm font-medium text-white">Invite a friend</p>
-                <p className="text-xs text-spotify-lightgray/60">Share the code or copy the link</p>
+                <p className="text-sm font-medium text-white">Invite friends</p>
+                <p className="text-xs text-spotify-lightgray/60">Up to 5 people can join this room</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
               <motion.button
                 whileTap={{ scale: 0.95 }}
-                className="px-3 py-1.5 text-sm font-medium text-spotify-lightgray hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+                className="w-11 h-11 flex items-center justify-center text-sm font-medium text-spotify-lightgray hover:text-white hover:bg-white/10 rounded-lg transition-colors"
                 onClick={handleCopyInvite}
+                aria-label={copied ? 'Invite link copied' : 'Copy invite link'}
               >
                 {copied ? (
                   <Check className="w-4 h-4" />
@@ -450,8 +449,9 @@ function RoomView() {
                 <h2 className="text-xl font-bold text-white">Invite Link</h2>
                 <motion.button
                   whileTap={{ scale: 0.9 }}
-                  className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+                  className="w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
                   onClick={() => setShowInviteLink(false)}
+                  aria-label="Close invite link dialog"
                 >
                   <X className="w-5 h-5" />
                 </motion.button>
@@ -470,6 +470,7 @@ function RoomView() {
                     whileTap={{ scale: 0.95 }}
                     className="px-4 py-3 bg-spotify-green text-black font-semibold rounded-xl"
                     onClick={handleCopyInvite}
+                    aria-label={copied ? 'Invite link copied' : 'Copy invite link'}
                   >
                     {copied ? <Check className="w-5 h-5" /> : <Copy className="w-5 h-5" />}
                   </motion.button>

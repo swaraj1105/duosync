@@ -5,6 +5,11 @@ export async function GET(request: NextRequest) {
   const baseUrl = process.env.NEXT_PUBLIC_REDIRECT_URI?.replace('/api/auth/callback', '') || 'http://127.0.0.1:3000';
 
   try {
+    const redirectParam = request.nextUrl.searchParams.get('redirect');
+    const safeRedirect = redirectParam?.startsWith('/') && !redirectParam.startsWith('//')
+      ? redirectParam
+      : '/';
+
     // The login cookies are only readable on the address Spotify sends the user back to.
     // If the login was started on another address (a Vercel deployment URL, 127.0.0.1 vs
     // localhost, a phone on the LAN), the browser would drop them and the callback would
@@ -30,6 +35,7 @@ export async function GET(request: NextRequest) {
     };
     response.cookies.set('spotify_code_verifier', codeVerifier, cookieOptions);
     response.cookies.set('spotify_auth_state', state, cookieOptions);
+    response.cookies.set('spotify_auth_redirect', safeRedirect, cookieOptions);
 
     return response;
   } catch (error) {

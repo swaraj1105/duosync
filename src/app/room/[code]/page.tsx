@@ -1,17 +1,18 @@
 'use client';
 
-import { useEffect } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useRef } from 'react';
+import { useParams, useRouter } from 'next/navigation';
 import { useRoomSync } from '@/hooks/useRoomSync';
 import { useAuthStore } from '@/stores/authStore';
 
 export default function RoomPage() {
   const router = useRouter();
-  const searchParams = useSearchParams();
+  const params = useParams<{ code: string }>();
   const { isAuthenticated } = useAuthStore();
   const { joinRoom } = useRoomSync();
+  const joinAttemptedRef = useRef(false);
   
-  const roomCode = searchParams.get('room') || '';
+  const roomCode = typeof params.code === 'string' ? params.code : '';
   
   useEffect(() => {
     const handleJoin = async () => {
@@ -19,14 +20,14 @@ export default function RoomPage() {
       
       if (!isAuthenticated) {
         // Redirect to login with room code as parameter
-        router.push(`/api/auth/login?redirect=/room?room=${roomCode}`);
+        router.push(`/api/auth/login?redirect=/room/${roomCode}`);
         return;
       }
       
+      if (joinAttemptedRef.current) return;
+      joinAttemptedRef.current = true;
       const success = await joinRoom(roomCode);
-      if (!success) {
-        router.push('/?error=join_failed');
-      }
+      router.replace(success ? '/' : '/?error=join_failed');
     };
     
     handleJoin();

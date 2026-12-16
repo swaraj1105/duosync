@@ -4,7 +4,8 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useRoomStore } from '@/stores/roomStore';
-import { supabase, createRoomChannel } from '@/lib/supabase';
+import { useRoomSync } from '@/hooks/useRoomSync';
+import { createRoomChannel } from '@/lib/supabase';
 import {
   transferPlayback,
   startPlayback,
@@ -17,6 +18,8 @@ import {
   setRepeat,
   addToQueue,
   getPlaybackState,
+  saveTrack,
+  refreshBrowserAccessToken,
 } from '@/lib/spotify';
 import type { SyncEvent, SpotifyTrack, RoomMember } from '@/types';
 
@@ -30,9 +33,10 @@ declare global {
 const SPOTIFY_SDK_URL = 'https://sdk.scdn.co/spotify-player.js';
 const SYNC_THRESHOLD_MS = 1200;
 const SEEK_DEBOUNCE_MS = 300;
+let spotifySdkPromise: Promise<void> | null = null;
 
 export function useSpotifyPlayer() {
-  const { accessToken, isTokenExpired, updateTokens, refreshToken } = useAuthStore();
+  const { accessToken, isTokenExpired, refreshToken } = useAuthStore();
   const {
     currentTrack,
     isPlaying,
@@ -55,13 +59,17 @@ export function useSpotifyPlayer() {
     removeFromQueue: removeFromQueueStore,
     reorderQueue,
     setQueue,
+    clearQueue: clearQueueStore,
     incrementQueueVersion,
     setSynced,
     setPartnerInfo,
     setAmbientColor,
+    setQueueTrackHandler,
+    setPlayTrackHandler,
   } = usePlayerStore();
   
   const { currentRoom, userId, isHost } = useRoomStore();
+  const { updateRoomState } = useRoomSync();
   
   const playerRef = useRef<any>(null);
   const initializingRef = useRef(false);
@@ -71,13 +79,19 @@ export function useSpotifyPlayer() {
   const accessTokenRef = useRef(accessToken);
   const volumeRef = useRef(volume);
   const broadcastEventRef = useRef<typeof broadcastEvent | null>(null);
+  const updateRoomStateRef = useRef(updateRoomState);
   const deviceIdRef = useRef<string | null>(null);
   const channelRef = useRef<any>(null);
   const animationFrameRef = useRef<number | null>(null);
   const lastProgressUpdateRef = useRef<number>(0);
   const seekDebounceRef = useRef<NodeJS.Timeout | null>(null);
+  const volumeDebounceRef = useRef<NodeJS.Timeout | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const eventIdCounterRef = useRef(0);
+  const seenEventIdsRef = useRef(new Set<string>());
+  const controlLockUntilRef = useRef(0);
+  const lastTrackBroadcastRef = useRef<string | null>(null);
+  const sdkAuthErrorNotifiedRef = useRef(false);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   
   // Generate unique event ID
@@ -97,6 +111,7 @@ export function useSpotifyPlayer() {
       timestamp: Date.now(),
       updatedAt: Date.now(),
     };
+    seenEventIdsRef.current.add(event.eventId);
     
     await channelRef.current.send({
       type: 'broadcast',
@@ -110,60 +125,84 @@ export function useSpotifyPlayer() {
     volumeRef.current = volume;
     broadcastEventRef.current = broadcastEvent;
   }, [accessToken, volume, broadcastEvent]);
+
+  useEffect(() => {
+    updateRoomStateRef.current = updateRoomState;
+  }, [updateRoomState]);
   
   // Handle incoming sync events
   const handleSyncEvent = useCallback(async (event: SyncEvent) => {
     // Ignore own events (echo prevention)
     if (event.senderId === userId) return;
+    if (seenEventIdsRef.current.has(event.eventId)) return;
+    seenEventIdsRef.current.add(event.eventId);
+    if (seenEventIdsRef.current.size > 500) {
+      seenEventIdsRef.current.clear();
+      seenEventIdsRef.current.add(event.eventId);
+    }
     
+    // Do not target Spotify's default device before this browser's SDK device is active.
+    // Guests request the latest state again after their device is ready.
+    if (event.type !== 'request_sync' && !deviceIdRef.current) return;
+
     const latency = Date.now() - event.updatedAt;
     const shouldHardSeek = latency > SYNC_THRESHOLD_MS;
+    const adjustedPosition = (positionMs: number | undefined) =>
+      positionMs === undefined ? undefined : positionMs + Math.max(0, latency);
     
     try {
       switch (event.type) {
         case 'play': {
           const { uri, positionMs } = event.payload;
+          const targetPosition = adjustedPosition(positionMs);
           if (uri && uri !== currentTrack?.uri) {
             // A different song: load it at the sender's position.
-            await startPlayback(accessToken!, deviceId, [uri], positionMs);
+            await startPlayback(accessToken!, deviceIdRef.current, [uri], targetPosition);
           } else {
             // Same song: just resume, then catch up if we are off.
-            await startPlayback(accessToken!, deviceId, []);
-            if (positionMs !== undefined && Math.abs(progressMs - positionMs) > SYNC_THRESHOLD_MS) {
-              await seekPlayback(accessToken!, positionMs, deviceId);
+            await startPlayback(accessToken!, deviceIdRef.current, []);
+            if (targetPosition !== undefined && Math.abs(progressMs - targetPosition) > SYNC_THRESHOLD_MS) {
+              await seekPlayback(accessToken!, targetPosition, deviceIdRef.current);
             }
           }
-          setPlaybackState({ is_playing: true, ...(positionMs !== undefined && { progress_ms: positionMs }) });
+          setPlaybackState({ is_playing: true, ...(targetPosition !== undefined && { progress_ms: targetPosition }) });
           break;
         }
           
         case 'pause':
           if (isPlaying) {
-            await pausePlayback(accessToken!, deviceId);
+            await pausePlayback(accessToken!, deviceIdRef.current);
             setPlaybackState({ is_playing: false });
           }
           break;
           
         case 'seek':
-          if (shouldHardSeek || Math.abs(progressMs - event.payload.positionMs) > SYNC_THRESHOLD_MS) {
-            await seekPlayback(accessToken!, event.payload.positionMs, deviceId);
-            setProgress(event.payload.positionMs);
+          {
+            const targetPosition = adjustedPosition(event.payload.positionMs);
+            if (targetPosition !== undefined && (shouldHardSeek || Math.abs(progressMs - targetPosition) > SYNC_THRESHOLD_MS)) {
+              await seekPlayback(accessToken!, targetPosition, deviceIdRef.current);
+              setProgress(targetPosition);
+            }
           }
           break;
           
         case 'next':
-          await nextTrack(accessToken!, deviceId);
+          if (Date.now() < controlLockUntilRef.current) break;
+          controlLockUntilRef.current = Date.now() + 500;
+          await nextTrack(accessToken!, deviceIdRef.current);
           break;
           
         case 'previous':
-          await previousTrack(accessToken!, deviceId);
+          if (Date.now() < controlLockUntilRef.current) break;
+          controlLockUntilRef.current = Date.now() + 500;
+          await previousTrack(accessToken!, deviceIdRef.current);
           break;
           
         case 'queue_add':
           if (event.payload.track) {
             addToQueueStore({ ...event.payload.track, addedBy: event.senderId, addedAt: Date.now() });
             // Also add to Spotify queue
-            await addToQueue(accessToken!, event.payload.track.uri, deviceId);
+            await addToQueue(accessToken!, event.payload.track.uri, deviceIdRef.current);
           }
           break;
           
@@ -176,28 +215,69 @@ export function useSpotifyPlayer() {
           break;
           
         case 'volume':
-          await setVolume(accessToken!, event.payload.volume, deviceId);
+          await setVolume(accessToken!, event.payload.volume, deviceIdRef.current);
           setVolumeStore(event.payload.volume);
           break;
           
         case 'shuffle':
-          await setShuffle(accessToken!, event.payload.shuffle, deviceId);
+          await setShuffle(accessToken!, event.payload.shuffle, deviceIdRef.current);
           setShuffleStore(event.payload.shuffle);
           break;
           
         case 'repeat':
-          await setRepeat(accessToken!, event.payload.repeat, deviceId);
+          await setRepeat(accessToken!, event.payload.repeat, deviceIdRef.current);
           setRepeatStore(event.payload.repeat);
           break;
           
         case 'track_change':
-          if (event.payload.track) {
-            const track = event.payload.track as SpotifyTrack;
+        case 'sync_state':
+          {
+            const track = event.payload.track as SpotifyTrack | null;
+            if (!track) {
+              if (isPlaying) await pausePlayback(accessToken!, deviceIdRef.current);
+              setCurrentTrack(null);
+              setPlaybackState({ is_playing: false });
+              break;
+            }
+
+            const targetPosition = Math.min(
+              Math.max(0, Math.round(adjustedPosition(event.payload.positionMs) || 0)),
+              track.duration_ms
+            );
+            const trackChanged = track.uri !== currentTrack?.uri;
+            if (trackChanged) {
+              await startPlayback(accessToken!, deviceIdRef.current, [track.uri], targetPosition);
+              if (!event.payload.isPlaying) await pausePlayback(accessToken!, deviceIdRef.current);
+            } else {
+              if (Math.abs(progressMs - targetPosition) > SYNC_THRESHOLD_MS) {
+                await seekPlayback(accessToken!, targetPosition, deviceIdRef.current);
+              }
+              if (event.payload.isPlaying && !isPlaying) {
+                await startPlayback(accessToken!, deviceIdRef.current, [], targetPosition);
+              } else if (!event.payload.isPlaying && isPlaying) {
+                await pausePlayback(accessToken!, deviceIdRef.current);
+              }
+            }
+
             setCurrentTrack(track);
             setDuration(track.duration_ms);
-            setProgress(event.payload.positionMs || 0);
+            setProgress(targetPosition);
             setPlaybackState({ is_playing: event.payload.isPlaying });
           }
+          break;
+
+        case 'request_sync':
+          if (isHost) {
+            await broadcastEvent('sync_state', {
+              track: currentTrack,
+              positionMs: progressMs,
+              isPlaying,
+            });
+          }
+          break;
+
+        case 'queue_clear':
+          usePlayerStore.getState().clearQueue();
           break;
       }
     } catch (error) {
@@ -210,6 +290,8 @@ export function useSpotifyPlayer() {
     isPlaying,
     progressMs,
     currentTrack,
+    isHost,
+    broadcastEvent,
     startPlayback,
     pausePlayback,
     seekPlayback,
@@ -237,24 +319,33 @@ export function useSpotifyPlayer() {
     initializingRef.current = true;
     try {
     
-    // Load Spotify SDK if not already loaded
-    if (!window.Spotify) {
-      await loadSpotifySDK();
-    }
-    
-    // Wait for SDK to be ready
-    await new Promise<void>((resolve) => {
-      if (window.Spotify?.Player) {
-        resolve();
-      } else {
-        window.onSpotifyWebPlaybackSDKReady = () => resolve();
-      }
-    });
+    await loadSpotifySDK();
     
     // Create player instance
     const player = new window.Spotify.Player({
       name: 'DuoSync Web Player',
-      getOAuthToken: (cb: (token: string) => void) => cb(accessTokenRef.current!),
+      getOAuthToken: (cb: (token: string) => void) => {
+        const auth = useAuthStore.getState();
+        if (auth.accessToken && !auth.isTokenExpired()) {
+          cb(auth.accessToken);
+          return;
+        }
+
+        void refreshBrowserAccessToken().then((token) => {
+          accessTokenRef.current = token;
+          cb(token);
+        }).catch((error) => {
+          console.error('Spotify SDK token refresh failed:', error);
+          if (!sdkAuthErrorNotifiedRef.current) {
+            sdkAuthErrorNotifiedRef.current = true;
+            usePlayerStore.getState().addToast({
+              message: 'Spotify rejected the playback session. Reconnect Spotify and approve Web Playback access.',
+              type: 'error',
+            });
+          }
+          cb(auth.accessToken ?? '');
+        });
+      },
       volume: volumeRef.current / 100,
     });
     
@@ -265,6 +356,13 @@ export function useSpotifyPlayer() {
     
     player.addListener('authentication_error', ({ message }: { message: string }) => {
       console.error('Spotify Player authentication error:', message);
+      if (!sdkAuthErrorNotifiedRef.current) {
+        sdkAuthErrorNotifiedRef.current = true;
+        usePlayerStore.getState().addToast({
+          message: 'Spotify rejected the playback session. Reconnect Spotify and approve Web Playback access.',
+          type: 'error',
+        });
+      }
     });
     
     player.addListener('account_error', ({ message }: { message: string }) => {
@@ -278,33 +376,61 @@ export function useSpotifyPlayer() {
     // Ready - player is loaded and ready to play
     player.addListener('ready', async ({ device_id }: { device_id: string }) => {
       console.log('Spotify Player ready with device ID:', device_id);
-      deviceIdRef.current = device_id;
-      setDevice(device_id, 'DuoSync Web Player');
+      sdkAuthErrorNotifiedRef.current = false;
+      deviceIdRef.current = null;
+      setDevice(null, null);
       
       // Transfer playback to this device
       try {
         await transferPlayback(accessTokenRef.current!, device_id);
-        
-        // Get current playback state
-        const state = await getPlaybackState(accessTokenRef.current!);
-        if (state) {
-          setPlaybackState(state);
-          if (state.item) {
-            setCurrentTrack(state.item);
-            setDuration(state.item.duration_ms);
-            setProgress(state.progress_ms);
-          }
-        }
-        
-        // Broadcast ready state
-        broadcastEventRef.current?.('track_change', {
-          track: state?.item,
-          positionMs: state?.progress_ms || 0,
-          isPlaying: state?.is_playing || false,
-        });
       } catch (error) {
         console.error('Error transferring playback:', error);
+        usePlayerStore.getState().addToast({
+          message: error instanceof Error ? error.message : 'Could not activate the Spotify player.',
+          type: 'error',
+        });
+        return;
       }
+
+      deviceIdRef.current = device_id;
+      setDevice(device_id, 'DuoSync Web Player');
+
+      let state = null;
+      try {
+        state = await getPlaybackState(accessTokenRef.current!);
+      } catch (error) {
+        console.error('Error reading Spotify playback state:', error);
+      }
+      if (state) {
+        setPlaybackState(state);
+        if (state.item) {
+          setCurrentTrack(state.item);
+          setDuration(state.item.duration_ms);
+          setProgress(state.progress_ms);
+        }
+      }
+
+      // Re-request after device activation in case the initial room handshake arrived early.
+      try {
+        if (useRoomStore.getState().isHost) {
+          lastTrackBroadcastRef.current = state?.item?.id ?? null;
+          await broadcastEventRef.current?.('track_change', {
+            track: state?.item,
+            positionMs: state?.progress_ms || 0,
+            isPlaying: state?.is_playing || false,
+          });
+        } else {
+          await broadcastEventRef.current?.('request_sync', {});
+        }
+      } catch (error) {
+        console.error('Room sync handshake failed:', error);
+      }
+    });
+
+    player.addListener('not_ready', ({ device_id }: { device_id: string }) => {
+      if (deviceIdRef.current !== device_id) return;
+      deviceIdRef.current = null;
+      setDevice(null, null);
     });
     
     // State changes
@@ -343,22 +469,27 @@ export function useSpotifyPlayer() {
       // After setCurrentTrack, which resets the progress to 0.
       setProgress(position);
       setDuration(duration);
-      
-      // Broadcast track change to partner
-      broadcastEventRef.current?.('track_change', {
-        track: current_track ? {
-          id: current_track.id,
-          name: current_track.name,
-          artists: current_track.artists,
-          album: current_track.album,
-          duration_ms: current_track.duration_ms,
-          uri: current_track.uri,
-          preview_url: null,
-          external_urls: { spotify: `https://open.spotify.com/track/${current_track.id}` },
-        } : null,
-        positionMs: position,
-        isPlaying: !state.paused,
-      });
+
+      const trackId = current_track?.id ?? null;
+      const trackChanged = lastTrackBroadcastRef.current !== trackId;
+      const isHost = useRoomStore.getState().isHost;
+      if (isHost && trackChanged) {
+        lastTrackBroadcastRef.current = trackId;
+        broadcastEventRef.current?.('track_change', {
+          track: current_track ? {
+            id: current_track.id,
+            name: current_track.name,
+            artists: current_track.artists,
+            album: current_track.album,
+            duration_ms: current_track.duration_ms,
+            uri: current_track.uri,
+            preview_url: null,
+            external_urls: { spotify: `https://open.spotify.com/track/${current_track.id}` },
+          } : null,
+          positionMs: position,
+          isPlaying: !state.paused,
+        });
+      }
     });
     
     // Connect to player
@@ -380,20 +511,42 @@ export function useSpotifyPlayer() {
   
   // Load Spotify SDK script
   const loadSpotifySDK = (): Promise<void> => {
-    return new Promise((resolve, reject) => {
-      if (document.getElementById('spotify-sdk')) {
+    if (window.Spotify?.Player) return Promise.resolve();
+    if (spotifySdkPromise) return spotifySdkPromise;
+
+    spotifySdkPromise = new Promise((resolve, reject) => {
+      let timeout: ReturnType<typeof setTimeout>;
+      const handleReady = () => {
+        clearTimeout(timeout);
         resolve();
+      };
+      const handleError = () => {
+        clearTimeout(timeout);
+        spotifySdkPromise = null;
+        reject(new Error('Failed to load Spotify SDK'));
+      };
+
+      window.onSpotifyWebPlaybackSDKReady = handleReady;
+      timeout = setTimeout(() => {
+        spotifySdkPromise = null;
+        reject(new Error('Timed out waiting for Spotify SDK'));
+      }, 15000);
+
+      const existingScript = document.getElementById('spotify-sdk');
+      if (existingScript) {
+        existingScript.addEventListener('error', handleError, { once: true });
         return;
       }
-      
+
       const script = document.createElement('script');
       script.id = 'spotify-sdk';
       script.src = SPOTIFY_SDK_URL;
       script.async = true;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error('Failed to load Spotify SDK'));
+      script.onerror = handleError;
       document.head.appendChild(script);
     });
+
+    return spotifySdkPromise;
   };
   
   // Extract ambient color from album artwork
@@ -450,6 +603,7 @@ export function useSpotifyPlayer() {
         wakeLockRef.current = wakeLock;
         wakeLock.addEventListener('release', () => {
           console.log('Wake lock released');
+          wakeLockRef.current = null;
         });
       } catch (error) {
         console.error('Wake lock error:', error);
@@ -542,6 +696,21 @@ export function useSpotifyPlayer() {
           device: 'Web Player',
           status: 'synced',
         });
+        const roomState = useRoomStore.getState();
+        if (!roomState.isHost) {
+          channel.send({
+            type: 'broadcast',
+            event: 'sync',
+            payload: {
+              eventId: generateEventId(),
+              senderId: userId,
+              type: 'request_sync',
+              payload: {},
+              timestamp: Date.now(),
+              updatedAt: Date.now(),
+            } satisfies SyncEvent,
+          });
+        }
       }
     });
     
@@ -553,15 +722,38 @@ export function useSpotifyPlayer() {
       setPartnerInfo(noPartner);
     };
   }, [roomCode, userId, setPartnerInfo]);
+
+  useEffect(() => {
+    if (!roomCode || !isHost || !deviceId) return;
+
+    const interval = window.setInterval(() => {
+      const broadcast = broadcastEventRef.current;
+      if (!broadcast) return;
+
+      const playback = usePlayerStore.getState();
+      void broadcast('sync_state', {
+        track: playback.currentTrack,
+        positionMs: playback.progressMs,
+        isPlaying: playback.isPlaying,
+      }).catch((error) => {
+        console.error('Playback heartbeat failed:', error);
+      });
+      void updateRoomStateRef.current({
+        current_track_id: playback.currentTrack?.id ?? null,
+        is_playing: playback.isPlaying,
+        progress_ms: Math.max(0, Math.round(playback.progressMs)),
+      });
+    }, 10000);
+
+    return () => window.clearInterval(interval);
+  }, [roomCode, isHost, deviceId]);
   
   // Token refresh check
   useEffect(() => {
     const checkToken = async () => {
       if (isTokenExpired() && refreshToken) {
         try {
-          const { refreshAccessToken } = await import('@/lib/spotify');
-          const tokens = await refreshAccessToken(refreshToken);
-          updateTokens(tokens);
+          await refreshBrowserAccessToken();
         } catch (error) {
           console.error('Token refresh failed:', error);
           useAuthStore.getState().logout();
@@ -571,11 +763,16 @@ export function useSpotifyPlayer() {
     
     const interval = setInterval(checkToken, 30000); // Check every 30 seconds
     return () => clearInterval(interval);
-  }, [isTokenExpired, refreshToken, updateTokens]);
+  }, [isTokenExpired, refreshToken]);
   
   // Player control functions with optimistic updates
-  const play = useCallback(async (trackUri?: string, positionMs?: number) => {
-    if (!accessToken || !deviceId) return;
+  const play = useCallback(async (trackUri?: string, positionMs?: number, throwOnError = false): Promise<boolean> => {
+    if (!accessToken || !deviceId) {
+      if (throwOnError) throw new Error('Spotify player is not ready. Wait for it to connect and try again.');
+      return false;
+    }
+
+    playerRef.current?.activateElement?.();
     
     // Optimistic update
     setPlaybackState({ is_playing: true });
@@ -589,11 +786,21 @@ export function useSpotifyPlayer() {
       
       // Resuming sends no uri of its own, so tell the partner which song to resume.
       broadcastEvent('play', { uri: trackUri ?? currentTrack?.uri, positionMs: positionMs ?? progressMs });
+      return true;
     } catch (error) {
       console.error('Play error:', error);
       setPlaybackState({ is_playing: false });
+      if (throwOnError) throw error;
+      return false;
     }
   }, [accessToken, deviceId, progressMs, currentTrack, setPlaybackState, broadcastEvent]);
+
+  const playTrackNow = useCallback((trackUri: string) => play(trackUri, 0, true), [play]);
+
+  useEffect(() => {
+    setPlayTrackHandler(playTrackNow);
+    return () => setPlayTrackHandler(null);
+  }, [playTrackNow, setPlayTrackHandler]);
   
   const pause = useCallback(async () => {
     if (!accessToken || !deviceId) return;
@@ -612,16 +819,17 @@ export function useSpotifyPlayer() {
   
   const seek = useCallback(async (positionMs: number) => {
     if (!accessToken || !deviceId) return;
+    const safePositionMs = Math.max(0, Math.round(positionMs));
     
     // Optimistic update
-    setProgress(positionMs);
+    setProgress(safePositionMs);
     
     // Debounce seek requests
     if (seekDebounceRef.current) {
       clearTimeout(seekDebounceRef.current);
     }
     
-    pendingSeekRef.current = positionMs;
+    pendingSeekRef.current = safePositionMs;
     
     seekDebounceRef.current = setTimeout(async () => {
       const seekPosition = pendingSeekRef.current;
@@ -639,6 +847,8 @@ export function useSpotifyPlayer() {
   
   const next = useCallback(async () => {
     if (!accessToken || !deviceId) return;
+    if (Date.now() < controlLockUntilRef.current) return;
+    controlLockUntilRef.current = Date.now() + 500;
     
     try {
       await nextTrack(accessToken, deviceId);
@@ -650,6 +860,8 @@ export function useSpotifyPlayer() {
   
   const previous = useCallback(async () => {
     if (!accessToken || !deviceId) return;
+    if (Date.now() < controlLockUntilRef.current) return;
+    controlLockUntilRef.current = Date.now() + 500;
     
     try {
       await previousTrack(accessToken, deviceId);
@@ -659,19 +871,28 @@ export function useSpotifyPlayer() {
     }
   }, [accessToken, deviceId, broadcastEvent]);
   
-  const changeVolume = useCallback(async (newVolume: number) => {
+  const changeVolume = useCallback((newVolume: number) => {
     if (!accessToken || !deviceId) return;
+    const safeVolume = Math.min(100, Math.max(0, Math.round(newVolume)));
     
     // Optimistic update
-    setVolumeStore(newVolume);
-    
-    try {
-      await setVolume(accessToken, newVolume, deviceId);
-      broadcastEvent('volume', { volume: newVolume });
-    } catch (error) {
-      console.error('Volume error:', error);
-    }
-  }, [accessToken, deviceId, setVolumeStore, broadcastEvent]);
+    setVolumeStore(safeVolume);
+
+    if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current);
+    volumeDebounceRef.current = setTimeout(async () => {
+      volumeDebounceRef.current = null;
+      const currentAccessToken = accessTokenRef.current;
+      const currentDeviceId = deviceIdRef.current;
+      if (!currentAccessToken || !currentDeviceId) return;
+
+      try {
+        await setVolume(currentAccessToken, safeVolume, currentDeviceId);
+        await broadcastEventRef.current?.('volume', { volume: safeVolume });
+      } catch (error) {
+        console.error('Volume error:', error);
+      }
+    }, 180);
+  }, [accessToken, deviceId, setVolumeStore]);
   
   const toggleShuffle = useCallback(async () => {
     if (!accessToken || !deviceId) return;
@@ -707,9 +928,11 @@ export function useSpotifyPlayer() {
   }, [accessToken, deviceId, repeat, setRepeatStore, broadcastEvent]);
   
   const queueTrack = useCallback(async (track: SpotifyTrack) => {
-    if (!accessToken || !deviceId) return;
+    if (!accessToken || !deviceId) {
+      throw new Error('Connect a Spotify player before adding tracks.');
+    }
     
-    const queuedTrack = { ...track, addedBy: userId!, addedAt: Date.now() };
+    const queuedTrack = { ...track, addedBy: userId ?? 'unknown', addedAt: Date.now() };
     
     // Optimistic update
     addToQueueStore(queuedTrack);
@@ -720,6 +943,7 @@ export function useSpotifyPlayer() {
     } catch (error) {
       console.error('Queue error:', error);
       removeFromQueueStore(track.id);
+      throw error;
     }
   }, [accessToken, deviceId, userId, addToQueueStore, removeFromQueueStore, broadcastEvent]);
   
@@ -743,12 +967,30 @@ export function useSpotifyPlayer() {
     // Note: Spotify API doesn't support reordering queue directly
     broadcastEvent('queue_reorder', { fromIndex, toIndex });
   }, [accessToken, deviceId, reorderQueue, broadcastEvent]);
+
+  const clearQueuedTracks = useCallback(async () => {
+    clearQueueStore();
+    broadcastEvent('queue_clear', {});
+  }, [broadcastEvent, clearQueueStore]);
+
+  const likeTrack = useCallback(async () => {
+    if (!accessToken || !currentTrack) return;
+    await saveTrack(accessToken, currentTrack.id);
+  }, [accessToken, currentTrack]);
+
+  useEffect(() => {
+    setQueueTrackHandler(queueTrack);
+    return () => setQueueTrackHandler(null);
+  }, [queueTrack, setQueueTrackHandler]);
   
   // Cleanup on unmount
   useEffect(() => {
     return () => {
       if (seekDebounceRef.current) {
         clearTimeout(seekDebounceRef.current);
+      }
+      if (volumeDebounceRef.current) {
+        clearTimeout(volumeDebounceRef.current);
       }
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current);
@@ -793,6 +1035,8 @@ export function useSpotifyPlayer() {
     queueTrack,
     removeQueuedTrack,
     reorderQueuedTracks,
+    clearQueuedTracks,
+    likeTrack,
     initializePlayer,
   };
 }

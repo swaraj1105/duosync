@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, X } from 'lucide-react';
+import { LogOut, Search, X } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useRoomStore } from '@/stores/roomStore';
@@ -18,7 +19,8 @@ function getCookie(name: string): string | null {
 }
 
 export default function Home() {
-  const { isAuthenticated, user, setAuth } = useAuthStore();
+  const router = useRouter();
+  const { isAuthenticated, user, setAuth, logout } = useAuthStore();
   const { currentRoom } = useRoomStore();
   const { toasts } = usePlayerStore();
   const [showSearch, setShowSearch] = useState(false);
@@ -29,32 +31,37 @@ export default function Home() {
     const accessToken = getCookie('spotify_access_token');
     const refreshToken = getCookie('spotify_refresh_token');
     const userStr = getCookie('spotify_user');
+    const expiresAtCookie = getCookie('spotify_access_token_expires_at');
+    const cookieExpiresAt = Number(expiresAtCookie);
+    const expiresAt = expiresAtCookie && Number.isFinite(cookieExpiresAt) ? cookieExpiresAt : 0;
     
-    if (accessToken && refreshToken && userStr && !isAuthenticated) {
+    if (accessToken && refreshToken && userStr && !useAuthStore.getState().isAuthenticated) {
       try {
         const user = JSON.parse(decodeURIComponent(userStr));
         setAuth({
           access_token: accessToken,
           refresh_token: refreshToken,
-          expires_in: 3600,
+          expires_in: Math.max(0, (expiresAt - Date.now()) / 1000),
           token_type: 'Bearer',
           scope: '',
         }, user);
       } catch (e) {
         console.error('Failed to parse user cookie:', e);
       }
+    } else if (useAuthStore.getState().isAuthenticated) {
+      useAuthStore.setState({ expiresAt });
     }
     setHydrated(true);
-  }, [isAuthenticated, setAuth]);
+  }, [setAuth]);
   
   // Handle URL room code
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const roomCode = params.get('room');
     if (roomCode && !currentRoom) {
-      // The room joining will be handled by the RoomLobby component
+      router.replace(`/room/${roomCode.toUpperCase()}`);
     }
-  }, [currentRoom]);
+  }, [currentRoom, router]);
   
   if (!hydrated) {
     return (
@@ -121,6 +128,16 @@ export default function Home() {
                   alt={user.display_name || 'User'}
                   className="w-8 h-8 rounded-full border border-white/10"
                 />
+              )}
+              {isAuthenticated && (
+                <motion.button
+                  whileTap={{ scale: 0.95 }}
+                  className="p-2 rounded-xl text-spotify-lightgray hover:text-white hover:bg-white/10"
+                  onClick={logout}
+                  aria-label="Logout"
+                >
+                  <LogOut className="w-5 h-5" />
+                </motion.button>
               )}
             </div>
           </div>
