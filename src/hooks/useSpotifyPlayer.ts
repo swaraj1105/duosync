@@ -18,6 +18,7 @@ import {
   addToQueue,
   getPlaybackState,
   saveTrack,
+  refreshBrowserAccessToken,
 } from '@/lib/spotify';
 import type { SyncEvent, SpotifyTrack, RoomMember } from '@/types';
 
@@ -34,7 +35,7 @@ const SEEK_DEBOUNCE_MS = 300;
 let spotifySdkPromise: Promise<void> | null = null;
 
 export function useSpotifyPlayer() {
-  const { accessToken, isTokenExpired, updateTokens, refreshToken } = useAuthStore();
+  const { accessToken, isTokenExpired, refreshToken } = useAuthStore();
   const {
     currentTrack,
     isPlaying,
@@ -86,6 +87,7 @@ export function useSpotifyPlayer() {
   const seenEventIdsRef = useRef(new Set<string>());
   const controlLockUntilRef = useRef(0);
   const lastTrackBroadcastRef = useRef<string | null>(null);
+  const sdkAuthErrorNotifiedRef = useRef(false);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   
   // Generate unique event ID
@@ -314,7 +316,28 @@ export function useSpotifyPlayer() {
     // Create player instance
     const player = new window.Spotify.Player({
       name: 'DuoSync Web Player',
-      getOAuthToken: (cb: (token: string) => void) => cb(accessTokenRef.current!),
+      getOAuthToken: (cb: (token: string) => void) => {
+        const auth = useAuthStore.getState();
+        if (auth.accessToken && !auth.isTokenExpired()) {
+          cb(auth.accessToken);
+          return;
+        }
+
+        void refreshBrowserAccessToken().then((token) => {
+          accessTokenRef.current = token;
+          cb(token);
+        }).catch((error) => {
+          console.error('Spotify SDK token refresh failed:', error);
+          if (!sdkAuthErrorNotifiedRef.current) {
+            sdkAuthErrorNotifiedRef.current = true;
+            usePlayerStore.getState().addToast({
+              message: 'Spotify rejected the playback session. Reconnect Spotify and approve Web Playback access.',
+              type: 'error',
+            });
+          }
+          cb(auth.accessToken ?? '');
+        });
+      },
       volume: volumeRef.current / 100,
     });
     
@@ -325,6 +348,13 @@ export function useSpotifyPlayer() {
     
     player.addListener('authentication_error', ({ message }: { message: string }) => {
       console.error('Spotify Player authentication error:', message);
+      if (!sdkAuthErrorNotifiedRef.current) {
+        sdkAuthErrorNotifiedRef.current = true;
+        usePlayerStore.getState().addToast({
+          message: 'Spotify rejected the playback session. Reconnect Spotify and approve Web Playback access.',
+          type: 'error',
+        });
+      }
     });
     
     player.addListener('account_error', ({ message }: { message: string }) => {
@@ -338,6 +368,7 @@ export function useSpotifyPlayer() {
     // Ready - player is loaded and ready to play
     player.addListener('ready', async ({ device_id }: { device_id: string }) => {
       console.log('Spotify Player ready with device ID:', device_id);
+      sdkAuthErrorNotifiedRef.current = false;
       deviceIdRef.current = null;
       setDevice(null, null);
       
@@ -709,9 +740,7 @@ export function useSpotifyPlayer() {
     const checkToken = async () => {
       if (isTokenExpired() && refreshToken) {
         try {
-          const { refreshAccessToken } = await import('@/lib/spotify');
-          const tokens = await refreshAccessToken(refreshToken);
-          updateTokens(tokens);
+          await refreshBrowserAccessToken();
         } catch (error) {
           console.error('Token refresh failed:', error);
           useAuthStore.getState().logout();
@@ -721,7 +750,7 @@ export function useSpotifyPlayer() {
     
     const interval = setInterval(checkToken, 30000); // Check every 30 seconds
     return () => clearInterval(interval);
-  }, [isTokenExpired, refreshToken, updateTokens]);
+  }, [isTokenExpired, refreshToken]);
   
   // Player control functions with optimistic updates
   const play = useCallback(async (trackUri?: string, positionMs?: number, throwOnError = false): Promise<boolean> => {

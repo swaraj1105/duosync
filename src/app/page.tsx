@@ -31,6 +31,9 @@ export default function Home() {
     const accessToken = getCookie('spotify_access_token');
     const refreshToken = getCookie('spotify_refresh_token');
     const userStr = getCookie('spotify_user');
+    const expiresAtCookie = getCookie('spotify_access_token_expires_at');
+    const cookieExpiresAt = Number(expiresAtCookie);
+    const expiresAt = expiresAtCookie && Number.isFinite(cookieExpiresAt) ? cookieExpiresAt : 0;
     
     if (accessToken && refreshToken && userStr && !useAuthStore.getState().isAuthenticated) {
       try {
@@ -38,13 +41,15 @@ export default function Home() {
         setAuth({
           access_token: accessToken,
           refresh_token: refreshToken,
-          expires_in: 3600,
+          expires_in: Math.max(0, (expiresAt - Date.now()) / 1000),
           token_type: 'Bearer',
           scope: '',
         }, user);
       } catch (e) {
         console.error('Failed to parse user cookie:', e);
       }
+    } else if (useAuthStore.getState().isAuthenticated) {
+      useAuthStore.setState({ expiresAt });
     }
     setHydrated(true);
   }, [setAuth]);

@@ -8,6 +8,7 @@ export async function POST() {
   const cookieDomain = isProduction && baseUrl ? new URL(baseUrl).hostname : undefined;
   const cookieNames = [
     'spotify_access_token',
+    'spotify_access_token_expires_at',
     'spotify_refresh_token',
     'spotify_user',
     'spotify_code_verifier',
@@ -27,7 +28,7 @@ export async function POST() {
   }
 
   if (cookieDomain) {
-    for (const name of ['spotify_access_token', 'spotify_refresh_token', 'spotify_user']) {
+    for (const name of ['spotify_access_token', 'spotify_access_token_expires_at', 'spotify_refresh_token', 'spotify_user']) {
       response.cookies.set(name, '', { ...cookieOptions, domain: cookieDomain });
     }
   }

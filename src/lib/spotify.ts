@@ -1,6 +1,7 @@
 const SPOTIFY_AUTH_URL = 'https://accounts.spotify.com/authorize';
 const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
+let browserTokenRefresh: Promise<string> | null = null;
 
 async function spotifyError(response: Response, action: string): Promise<Error> {
   let providerMessage: string | undefined;
@@ -17,28 +18,60 @@ async function spotifyError(response: Response, action: string): Promise<Error> 
   );
 }
 
+export async function refreshBrowserAccessToken(): Promise<string> {
+  if (typeof document === 'undefined') {
+    throw new Error('Spotify browser token refresh is unavailable.');
+  }
+
+  if (!browserTokenRefresh) {
+    browserTokenRefresh = (async () => {
+      const response = await fetch('/api/auth/refresh', { method: 'POST' });
+      if (!response.ok) throw new Error('Spotify session refresh failed.');
+
+      const getCookie = (name: string) => document.cookie
+        .split('; ')
+        .find((cookie) => cookie.startsWith(`${name}=`))
+        ?.split('=')
+        .slice(1)
+        .join('=');
+      const accessToken = getCookie('spotify_access_token');
+      const refreshToken = getCookie('spotify_refresh_token');
+      const expiresAt = Number(getCookie('spotify_access_token_expires_at'));
+      if (!accessToken || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+        throw new Error('Spotify refresh did not return a valid access token.');
+      }
+
+      const { useAuthStore } = await import('@/stores/authStore');
+      useAuthStore.setState({
+        accessToken: decodeURIComponent(accessToken),
+        ...(refreshToken && { refreshToken: decodeURIComponent(refreshToken) }),
+        expiresAt,
+      });
+      return decodeURIComponent(accessToken);
+    })();
+  }
+
+  try {
+    return await browserTokenRefresh;
+  } finally {
+    browserTokenRefresh = null;
+  }
+}
+
 async function spotifyFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   let response = await fetch(input, init);
   if (response.status !== 401 || typeof document === 'undefined') return response;
 
-  const refreshResponse = await fetch('/api/auth/refresh', { method: 'POST' });
-  if (!refreshResponse.ok) return response;
-
-  const accessTokenMatch = document.cookie
-    .split('; ')
-    .find((cookie) => cookie.startsWith('spotify_access_token='));
-  if (!accessTokenMatch) return response;
-
-  const accessToken = decodeURIComponent(accessTokenMatch.split('=').slice(1).join('='));
+  let accessToken: string;
+  try {
+    accessToken = await refreshBrowserAccessToken();
+  } catch (error) {
+    console.error('Automatic Spotify token refresh failed:', error);
+    return response;
+  }
   const headers = new Headers(init?.headers);
   headers.set('Authorization', `Bearer ${accessToken}`);
   response = await fetch(input, { ...init, headers });
-
-  const { useAuthStore } = await import('@/stores/authStore');
-  useAuthStore.setState({
-    accessToken,
-    expiresAt: Date.now() + 55 * 60 * 1000,
-  });
   return response;
 }
 
