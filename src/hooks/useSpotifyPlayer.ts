@@ -31,6 +31,7 @@ declare global {
 const SPOTIFY_SDK_URL = 'https://sdk.scdn.co/spotify-player.js';
 const SYNC_THRESHOLD_MS = 1200;
 const SEEK_DEBOUNCE_MS = 300;
+let spotifySdkPromise: Promise<void> | null = null;
 
 export function useSpotifyPlayer() {
   const { accessToken, isTokenExpired, updateTokens, refreshToken } = useAuthStore();
@@ -214,52 +215,39 @@ export function useSpotifyPlayer() {
           break;
           
         case 'track_change':
-          {
-            const track = event.payload.track as SpotifyTrack | null;
-            if (track) {
-              setCurrentTrack(track);
-              setDuration(track.duration_ms);
-              const targetPosition = adjustedPosition(event.payload.positionMs) || 0;
-              setProgress(targetPosition);
-              setPlaybackState({ is_playing: event.payload.isPlaying });
-              if (track.uri !== currentTrack?.uri) {
-                await startPlayback(accessToken!, deviceId, [track.uri], targetPosition);
-              } else if (event.payload.isPlaying) {
-                await startPlayback(accessToken!, deviceId, [], targetPosition);
-              } else if (Math.abs(progressMs - targetPosition) > SYNC_THRESHOLD_MS) {
-                await seekPlayback(accessToken!, targetPosition, deviceId);
-              }
-              if (!event.payload.isPlaying) {
-                await pausePlayback(accessToken!, deviceId);
-              } else {
-                setPlaybackState({ is_playing: true });
-              }
-            }
-          }
-          break;
-
         case 'sync_state':
           {
             const track = event.payload.track as SpotifyTrack | null;
-            if (track) {
-              const targetPosition = adjustedPosition(event.payload.positionMs) || 0;
-              setCurrentTrack(track);
-              setDuration(track.duration_ms);
-              setProgress(targetPosition);
-              setPlaybackState({ is_playing: event.payload.isPlaying });
-              if (track.uri !== currentTrack?.uri) {
-                await startPlayback(accessToken!, deviceId, [track.uri], targetPosition);
-              } else if (event.payload.isPlaying) {
-                await startPlayback(accessToken!, deviceId, [], targetPosition);
-              } else if (Math.abs(progressMs - targetPosition) > SYNC_THRESHOLD_MS) {
+            if (!track) {
+              if (isPlaying) await pausePlayback(accessToken!, deviceId);
+              setCurrentTrack(null);
+              setPlaybackState({ is_playing: false });
+              break;
+            }
+
+            const targetPosition = Math.min(
+              Math.max(0, Math.round(adjustedPosition(event.payload.positionMs) || 0)),
+              track.duration_ms
+            );
+            const trackChanged = track.uri !== currentTrack?.uri;
+            if (trackChanged) {
+              await startPlayback(accessToken!, deviceId, [track.uri], targetPosition);
+              if (!event.payload.isPlaying) await pausePlayback(accessToken!, deviceId);
+            } else {
+              if (Math.abs(progressMs - targetPosition) > SYNC_THRESHOLD_MS) {
                 await seekPlayback(accessToken!, targetPosition, deviceId);
               }
-              if (!event.payload.isPlaying) {
+              if (event.payload.isPlaying && !isPlaying) {
+                await startPlayback(accessToken!, deviceId, [], targetPosition);
+              } else if (!event.payload.isPlaying && isPlaying) {
                 await pausePlayback(accessToken!, deviceId);
-              } else {
-                setPlaybackState({ is_playing: true });
               }
             }
+
+            setCurrentTrack(track);
+            setDuration(track.duration_ms);
+            setProgress(targetPosition);
+            setPlaybackState({ is_playing: event.payload.isPlaying });
           }
           break;
 
@@ -316,19 +304,7 @@ export function useSpotifyPlayer() {
     initializingRef.current = true;
     try {
     
-    // Load Spotify SDK if not already loaded
-    if (!window.Spotify) {
-      await loadSpotifySDK();
-    }
-    
-    // Wait for SDK to be ready
-    await new Promise<void>((resolve) => {
-      if (window.Spotify?.Player) {
-        resolve();
-      } else {
-        window.onSpotifyWebPlaybackSDKReady = () => resolve();
-      }
-    });
+    await loadSpotifySDK();
     
     // Create player instance
     const player = new window.Spotify.Player({
@@ -376,11 +352,17 @@ export function useSpotifyPlayer() {
         }
         
         // Broadcast ready state
-        broadcastEventRef.current?.('track_change', {
-          track: state?.item,
-          positionMs: state?.progress_ms || 0,
-          isPlaying: state?.is_playing || false,
-        });
+        if (useRoomStore.getState().isHost) {
+          lastTrackBroadcastRef.current = {
+            trackId: state?.item?.id ?? null,
+            at: Date.now(),
+          };
+          broadcastEventRef.current?.('track_change', {
+            track: state?.item,
+            positionMs: state?.progress_ms || 0,
+            isPlaying: state?.is_playing || false,
+          });
+        }
       } catch (error) {
         console.error('Error transferring playback:', error);
       }
@@ -426,10 +408,11 @@ export function useSpotifyPlayer() {
       const trackId = current_track?.id ?? null;
       const now = Date.now();
       const trackChanged = lastTrackBroadcastRef.current.trackId !== trackId;
-      const progressIntervalElapsed = now - lastTrackBroadcastRef.current.at >= 1000;
-      if (trackChanged || progressIntervalElapsed) {
+      const stateIntervalElapsed = now - lastTrackBroadcastRef.current.at >= 10000;
+      const isHost = useRoomStore.getState().isHost;
+      if (isHost && (trackChanged || stateIntervalElapsed)) {
         lastTrackBroadcastRef.current = { trackId, at: now };
-        broadcastEventRef.current?.('track_change', {
+        broadcastEventRef.current?.(trackChanged ? 'track_change' : 'sync_state', {
           track: current_track ? {
             id: current_track.id,
             name: current_track.name,
@@ -465,26 +448,42 @@ export function useSpotifyPlayer() {
   
   // Load Spotify SDK script
   const loadSpotifySDK = (): Promise<void> => {
-    return new Promise((resolve, reject) => {
+    if (window.Spotify?.Player) return Promise.resolve();
+    if (spotifySdkPromise) return spotifySdkPromise;
+
+    spotifySdkPromise = new Promise((resolve, reject) => {
+      let timeout: ReturnType<typeof setTimeout>;
+      const handleReady = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
+      const handleError = () => {
+        clearTimeout(timeout);
+        spotifySdkPromise = null;
+        reject(new Error('Failed to load Spotify SDK'));
+      };
+
+      window.onSpotifyWebPlaybackSDKReady = handleReady;
+      timeout = setTimeout(() => {
+        spotifySdkPromise = null;
+        reject(new Error('Timed out waiting for Spotify SDK'));
+      }, 15000);
+
       const existingScript = document.getElementById('spotify-sdk');
       if (existingScript) {
-        if (window.Spotify?.Player) {
-          resolve();
-        } else {
-          existingScript.addEventListener('load', () => resolve(), { once: true });
-          existingScript.addEventListener('error', () => reject(new Error('Failed to load Spotify SDK')), { once: true });
-        }
+        existingScript.addEventListener('error', handleError, { once: true });
         return;
       }
-      
+
       const script = document.createElement('script');
       script.id = 'spotify-sdk';
       script.src = SPOTIFY_SDK_URL;
       script.async = true;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error('Failed to load Spotify SDK'));
+      script.onerror = handleError;
       document.head.appendChild(script);
     });
+
+    return spotifySdkPromise;
   };
   
   // Extract ambient color from album artwork
@@ -721,16 +720,17 @@ export function useSpotifyPlayer() {
   
   const seek = useCallback(async (positionMs: number) => {
     if (!accessToken || !deviceId) return;
+    const safePositionMs = Math.max(0, Math.round(positionMs));
     
     // Optimistic update
-    setProgress(positionMs);
+    setProgress(safePositionMs);
     
     // Debounce seek requests
     if (seekDebounceRef.current) {
       clearTimeout(seekDebounceRef.current);
     }
     
-    pendingSeekRef.current = positionMs;
+    pendingSeekRef.current = safePositionMs;
     
     seekDebounceRef.current = setTimeout(async () => {
       const seekPosition = pendingSeekRef.current;
@@ -774,13 +774,14 @@ export function useSpotifyPlayer() {
   
   const changeVolume = useCallback(async (newVolume: number) => {
     if (!accessToken || !deviceId) return;
+    const safeVolume = Math.min(100, Math.max(0, Math.round(newVolume)));
     
     // Optimistic update
-    setVolumeStore(newVolume);
+    setVolumeStore(safeVolume);
     
     try {
-      await setVolume(accessToken, newVolume, deviceId);
-      broadcastEvent('volume', { volume: newVolume });
+      await setVolume(accessToken, safeVolume, deviceId);
+      broadcastEvent('volume', { volume: safeVolume });
     } catch (error) {
       console.error('Volume error:', error);
     }

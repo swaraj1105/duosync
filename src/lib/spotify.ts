@@ -4,7 +4,7 @@ const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
 
 async function spotifyFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   let response = await fetch(input, init);
-  if (response.status !== 401) return response;
+  if (response.status !== 401 || typeof document === 'undefined') return response;
 
   const refreshResponse = await fetch('/api/auth/refresh', { method: 'POST' });
   if (!refreshResponse.ok) return response;
@@ -33,6 +33,7 @@ const SCOPES = [
   'user-read-private',
   'user-read-playback-state',
   'user-modify-playback-state',
+  'user-library-modify',
 ].join(' ');
 
 export async function generatePKCEChallenge(): Promise<{ codeVerifier: string; codeChallenge: string }> {
@@ -236,7 +237,7 @@ export async function startPlayback(accessToken: string, deviceId: string | null
     body.uris = uris;
   }
   if (positionMs !== undefined) {
-    body.position_ms = positionMs;
+    body.position_ms = Math.max(0, Math.round(positionMs));
   }
   
   const url = deviceId 
@@ -275,9 +276,10 @@ export async function pausePlayback(accessToken: string, deviceId: string | null
 }
 
 export async function seekPlayback(accessToken: string, positionMs: number, deviceId: string | null): Promise<void> {
+  const safePositionMs = Math.max(0, Math.round(positionMs));
   const url = deviceId 
-    ? `${SPOTIFY_API_BASE}/me/player/seek?position_ms=${positionMs}&device_id=${deviceId}`
-    : `${SPOTIFY_API_BASE}/me/player/seek?position_ms=${positionMs}`;
+    ? `${SPOTIFY_API_BASE}/me/player/seek?position_ms=${safePositionMs}&device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/seek?position_ms=${safePositionMs}`;
   
   const response = await spotifyFetch(url, {
     method: 'PUT',
@@ -326,9 +328,10 @@ export async function previousTrack(accessToken: string, deviceId: string | null
 }
 
 export async function setVolume(accessToken: string, volumePercent: number, deviceId: string | null): Promise<void> {
+  const safeVolume = Math.min(100, Math.max(0, Math.round(volumePercent)));
   const url = deviceId 
-    ? `${SPOTIFY_API_BASE}/me/player/volume?volume_percent=${volumePercent}&device_id=${deviceId}`
-    : `${SPOTIFY_API_BASE}/me/player/volume?volume_percent=${volumePercent}`;
+    ? `${SPOTIFY_API_BASE}/me/player/volume?volume_percent=${safeVolume}&device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/volume?volume_percent=${safeVolume}`;
   
   const response = await spotifyFetch(url, {
     method: 'PUT',
