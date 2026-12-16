@@ -171,7 +171,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setQueueTrackHandler: (handler) => set({ queueTrackHandler: handler }),
   playTrack: async (trackUri) => {
     const handler = get().playTrackHandler;
-    return handler ? handler(trackUri) : false;
+    if (!handler) throw new Error('Join a room and connect a Spotify player before playing tracks.');
+    return handler(trackUri);
   },
   setPlayTrackHandler: (handler) => set({ playTrackHandler: handler }),
   

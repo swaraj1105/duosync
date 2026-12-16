@@ -148,7 +148,10 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
       onClose();
     } catch (error) {
       console.error('Play track error:', error);
-      addToast({ message: 'Failed to play this track', type: 'error' });
+      addToast({
+        message: error instanceof Error ? error.message : 'Failed to play this track',
+        type: 'error',
+      });
     }
   }, [addToast, playTrack, onClose]);
 

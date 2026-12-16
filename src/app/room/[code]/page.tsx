@@ -27,9 +27,7 @@ export default function RoomPage() {
       if (joinAttemptedRef.current) return;
       joinAttemptedRef.current = true;
       const success = await joinRoom(roomCode);
-      if (!success) {
-        router.push('/?error=join_failed');
-      }
+      router.replace(success ? '/' : '/?error=join_failed');
     };
     
     handleJoin();

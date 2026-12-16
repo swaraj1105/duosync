@@ -2,6 +2,21 @@ const SPOTIFY_AUTH_URL = 'https://accounts.spotify.com/authorize';
 const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
 
+async function spotifyError(response: Response, action: string): Promise<Error> {
+  let providerMessage: string | undefined;
+  try {
+    const errorBody = await response.json();
+    providerMessage = errorBody?.error?.message;
+  } catch {
+    providerMessage = undefined;
+  }
+  return new Error(
+    providerMessage
+      ? `Spotify ${action} failed (${response.status}): ${providerMessage}`
+      : `Spotify ${action} failed (${response.status})`
+  );
+}
+
 async function spotifyFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   let response = await fetch(input, init);
   if (response.status !== 401 || typeof document === 'undefined') return response;
@@ -191,7 +206,7 @@ export async function transferPlayback(accessToken: string, deviceId: string): P
   });
   
   if (!response.ok && response.status !== 204) {
-    throw new Error('Failed to transfer playback');
+    throw await spotifyError(response, 'playback transfer');
   }
 }
 
@@ -265,7 +280,7 @@ export async function startPlayback(accessToken: string, deviceId: string | null
   });
   
   if (!response.ok && response.status !== 204) {
-    throw new Error('Failed to start playback');
+    throw await spotifyError(response, 'playback');
   }
 }
 
@@ -403,18 +418,7 @@ export async function addToQueue(accessToken: string, uri: string, deviceId: str
   });
   
   if (!response.ok && response.status !== 204) {
-    let providerMessage: string | undefined;
-    try {
-      const errorBody = await response.json();
-      providerMessage = errorBody?.error?.message;
-    } catch {
-      providerMessage = undefined;
-    }
-    throw new Error(
-      providerMessage
-        ? `Spotify rejected the queue request (${response.status}): ${providerMessage}`
-        : `Spotify rejected the queue request (${response.status})`
-    );
+    throw await spotifyError(response, 'queue request');
   }
 }
 

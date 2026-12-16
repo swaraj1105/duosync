@@ -131,6 +131,10 @@ export function useSpotifyPlayer() {
       seenEventIdsRef.current.add(event.eventId);
     }
     
+    // Do not target Spotify's default device before this browser's SDK device is active.
+    // Guests request the latest state again after their device is ready.
+    if (event.type !== 'request_sync' && !deviceIdRef.current) return;
+
     const latency = Date.now() - event.updatedAt;
     const shouldHardSeek = latency > SYNC_THRESHOLD_MS;
     const adjustedPosition = (positionMs: number | undefined) =>
@@ -143,12 +147,12 @@ export function useSpotifyPlayer() {
           const targetPosition = adjustedPosition(positionMs);
           if (uri && uri !== currentTrack?.uri) {
             // A different song: load it at the sender's position.
-            await startPlayback(accessToken!, deviceId, [uri], targetPosition);
+            await startPlayback(accessToken!, deviceIdRef.current, [uri], targetPosition);
           } else {
             // Same song: just resume, then catch up if we are off.
-            await startPlayback(accessToken!, deviceId, []);
+            await startPlayback(accessToken!, deviceIdRef.current, []);
             if (targetPosition !== undefined && Math.abs(progressMs - targetPosition) > SYNC_THRESHOLD_MS) {
-              await seekPlayback(accessToken!, targetPosition, deviceId);
+              await seekPlayback(accessToken!, targetPosition, deviceIdRef.current);
             }
           }
           setPlaybackState({ is_playing: true, ...(targetPosition !== undefined && { progress_ms: targetPosition }) });
@@ -157,7 +161,7 @@ export function useSpotifyPlayer() {
           
         case 'pause':
           if (isPlaying) {
-            await pausePlayback(accessToken!, deviceId);
+            await pausePlayback(accessToken!, deviceIdRef.current);
             setPlaybackState({ is_playing: false });
           }
           break;
@@ -166,7 +170,7 @@ export function useSpotifyPlayer() {
           {
             const targetPosition = adjustedPosition(event.payload.positionMs);
             if (targetPosition !== undefined && (shouldHardSeek || Math.abs(progressMs - targetPosition) > SYNC_THRESHOLD_MS)) {
-              await seekPlayback(accessToken!, targetPosition, deviceId);
+              await seekPlayback(accessToken!, targetPosition, deviceIdRef.current);
               setProgress(targetPosition);
             }
           }
@@ -175,20 +179,20 @@ export function useSpotifyPlayer() {
         case 'next':
           if (Date.now() < controlLockUntilRef.current) break;
           controlLockUntilRef.current = Date.now() + 500;
-          await nextTrack(accessToken!, deviceId);
+          await nextTrack(accessToken!, deviceIdRef.current);
           break;
           
         case 'previous':
           if (Date.now() < controlLockUntilRef.current) break;
           controlLockUntilRef.current = Date.now() + 500;
-          await previousTrack(accessToken!, deviceId);
+          await previousTrack(accessToken!, deviceIdRef.current);
           break;
           
         case 'queue_add':
           if (event.payload.track) {
             addToQueueStore({ ...event.payload.track, addedBy: event.senderId, addedAt: Date.now() });
             // Also add to Spotify queue
-            await addToQueue(accessToken!, event.payload.track.uri, deviceId);
+            await addToQueue(accessToken!, event.payload.track.uri, deviceIdRef.current);
           }
           break;
           
@@ -201,17 +205,17 @@ export function useSpotifyPlayer() {
           break;
           
         case 'volume':
-          await setVolume(accessToken!, event.payload.volume, deviceId);
+          await setVolume(accessToken!, event.payload.volume, deviceIdRef.current);
           setVolumeStore(event.payload.volume);
           break;
           
         case 'shuffle':
-          await setShuffle(accessToken!, event.payload.shuffle, deviceId);
+          await setShuffle(accessToken!, event.payload.shuffle, deviceIdRef.current);
           setShuffleStore(event.payload.shuffle);
           break;
           
         case 'repeat':
-          await setRepeat(accessToken!, event.payload.repeat, deviceId);
+          await setRepeat(accessToken!, event.payload.repeat, deviceIdRef.current);
           setRepeatStore(event.payload.repeat);
           break;
           
@@ -220,7 +224,7 @@ export function useSpotifyPlayer() {
           {
             const track = event.payload.track as SpotifyTrack | null;
             if (!track) {
-              if (isPlaying) await pausePlayback(accessToken!, deviceId);
+              if (isPlaying) await pausePlayback(accessToken!, deviceIdRef.current);
               setCurrentTrack(null);
               setPlaybackState({ is_playing: false });
               break;
@@ -232,16 +236,16 @@ export function useSpotifyPlayer() {
             );
             const trackChanged = track.uri !== currentTrack?.uri;
             if (trackChanged) {
-              await startPlayback(accessToken!, deviceId, [track.uri], targetPosition);
-              if (!event.payload.isPlaying) await pausePlayback(accessToken!, deviceId);
+              await startPlayback(accessToken!, deviceIdRef.current, [track.uri], targetPosition);
+              if (!event.payload.isPlaying) await pausePlayback(accessToken!, deviceIdRef.current);
             } else {
               if (Math.abs(progressMs - targetPosition) > SYNC_THRESHOLD_MS) {
-                await seekPlayback(accessToken!, targetPosition, deviceId);
+                await seekPlayback(accessToken!, targetPosition, deviceIdRef.current);
               }
               if (event.payload.isPlaying && !isPlaying) {
-                await startPlayback(accessToken!, deviceId, [], targetPosition);
+                await startPlayback(accessToken!, deviceIdRef.current, [], targetPosition);
               } else if (!event.payload.isPlaying && isPlaying) {
-                await pausePlayback(accessToken!, deviceId);
+                await pausePlayback(accessToken!, deviceIdRef.current);
               }
             }
 
@@ -334,39 +338,63 @@ export function useSpotifyPlayer() {
     // Ready - player is loaded and ready to play
     player.addListener('ready', async ({ device_id }: { device_id: string }) => {
       console.log('Spotify Player ready with device ID:', device_id);
-      deviceIdRef.current = device_id;
-      setDevice(device_id, 'DuoSync Web Player');
+      deviceIdRef.current = null;
+      setDevice(null, null);
       
       // Transfer playback to this device
       try {
         await transferPlayback(accessTokenRef.current!, device_id);
-        
-        // Get current playback state
-        const state = await getPlaybackState(accessTokenRef.current!);
-        if (state) {
-          setPlaybackState(state);
-          if (state.item) {
-            setCurrentTrack(state.item);
-            setDuration(state.item.duration_ms);
-            setProgress(state.progress_ms);
-          }
+      } catch (error) {
+        console.error('Error transferring playback:', error);
+        usePlayerStore.getState().addToast({
+          message: error instanceof Error ? error.message : 'Could not activate the Spotify player.',
+          type: 'error',
+        });
+        return;
+      }
+
+      deviceIdRef.current = device_id;
+      setDevice(device_id, 'DuoSync Web Player');
+
+      let state = null;
+      try {
+        state = await getPlaybackState(accessTokenRef.current!);
+      } catch (error) {
+        console.error('Error reading Spotify playback state:', error);
+      }
+      if (state) {
+        setPlaybackState(state);
+        if (state.item) {
+          setCurrentTrack(state.item);
+          setDuration(state.item.duration_ms);
+          setProgress(state.progress_ms);
         }
-        
-        // Broadcast ready state
+      }
+
+      // Re-request after device activation in case the initial room handshake arrived early.
+      try {
         if (useRoomStore.getState().isHost) {
           lastTrackBroadcastRef.current = {
             trackId: state?.item?.id ?? null,
             at: Date.now(),
           };
-          broadcastEventRef.current?.('track_change', {
+          await broadcastEventRef.current?.('track_change', {
             track: state?.item,
             positionMs: state?.progress_ms || 0,
             isPlaying: state?.is_playing || false,
           });
+        } else {
+          await broadcastEventRef.current?.('request_sync', {});
         }
       } catch (error) {
-        console.error('Error transferring playback:', error);
+        console.error('Room sync handshake failed:', error);
       }
+    });
+
+    player.addListener('not_ready', ({ device_id }: { device_id: string }) => {
+      if (deviceIdRef.current !== device_id) return;
+      deviceIdRef.current = null;
+      setDevice(null, null);
     });
     
     // State changes
@@ -681,8 +709,11 @@ export function useSpotifyPlayer() {
   }, [isTokenExpired, refreshToken, updateTokens]);
   
   // Player control functions with optimistic updates
-  const play = useCallback(async (trackUri?: string, positionMs?: number): Promise<boolean> => {
-    if (!accessToken || !deviceId) return false;
+  const play = useCallback(async (trackUri?: string, positionMs?: number, throwOnError = false): Promise<boolean> => {
+    if (!accessToken || !deviceId) {
+      if (throwOnError) throw new Error('Spotify player is not ready. Wait for it to connect and try again.');
+      return false;
+    }
 
     playerRef.current?.activateElement?.();
     
@@ -702,11 +733,12 @@ export function useSpotifyPlayer() {
     } catch (error) {
       console.error('Play error:', error);
       setPlaybackState({ is_playing: false });
+      if (throwOnError) throw error;
       return false;
     }
   }, [accessToken, deviceId, progressMs, currentTrack, setPlaybackState, broadcastEvent]);
 
-  const playTrackNow = useCallback((trackUri: string) => play(trackUri, 0), [play]);
+  const playTrackNow = useCallback((trackUri: string) => play(trackUri, 0, true), [play]);
 
   useEffect(() => {
     setPlayTrackHandler(playTrackNow);
