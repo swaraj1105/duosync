@@ -199,7 +199,7 @@ export async function searchTracks(accessToken: string, query: string): Promise<
   const params = new URLSearchParams({
     q: query,
     type: 'track',
-    limit: '20',
+    limit: '10',
   });
   
   const response = await spotifyFetch(`${SPOTIFY_API_BASE}/search?${params.toString()}`, {
