@@ -64,6 +64,13 @@ export function useSpotifyPlayer() {
   const { currentRoom, userId, isHost } = useRoomStore();
   
   const playerRef = useRef<any>(null);
+  const initializingRef = useRef(false);
+  // Newest values for code that lives as long as the Spotify player does. If the player
+  // were rebuilt whenever these change (volume slider, hourly token refresh), the old
+  // player would stay connected and show up as another "DuoSync Web Player" device.
+  const accessTokenRef = useRef(accessToken);
+  const volumeRef = useRef(volume);
+  const broadcastEventRef = useRef<typeof broadcastEvent | null>(null);
   const deviceIdRef = useRef<string | null>(null);
   const channelRef = useRef<any>(null);
   const animationFrameRef = useRef<number | null>(null);
@@ -97,6 +104,12 @@ export function useSpotifyPlayer() {
       payload: event,
     });
   }, [currentRoom, userId, generateEventId]);
+  
+  useEffect(() => {
+    accessTokenRef.current = accessToken;
+    volumeRef.current = volume;
+    broadcastEventRef.current = broadcastEvent;
+  }, [accessToken, volume, broadcastEvent]);
   
   // Handle incoming sync events
   const handleSyncEvent = useCallback(async (event: SyncEvent) => {
@@ -216,8 +229,13 @@ export function useSpotifyPlayer() {
   ]);
   
   // Initialize Spotify Web Playback SDK
+  const roomCodeForPlayer = currentRoom?.code;
   const initializePlayer = useCallback(async () => {
-    if (!accessToken || !currentRoom) return;
+    if (!accessTokenRef.current || !roomCodeForPlayer) return;
+    // Only ever one player (also covers a second call while the first is still connecting)
+    if (playerRef.current || initializingRef.current) return;
+    initializingRef.current = true;
+    try {
     
     // Load Spotify SDK if not already loaded
     if (!window.Spotify) {
@@ -236,8 +254,8 @@ export function useSpotifyPlayer() {
     // Create player instance
     const player = new window.Spotify.Player({
       name: 'DuoSync Web Player',
-      getOAuthToken: (cb: (token: string) => void) => cb(accessToken),
-      volume: volume / 100,
+      getOAuthToken: (cb: (token: string) => void) => cb(accessTokenRef.current!),
+      volume: volumeRef.current / 100,
     });
     
     // Error handling
@@ -265,10 +283,10 @@ export function useSpotifyPlayer() {
       
       // Transfer playback to this device
       try {
-        await transferPlayback(accessToken, device_id);
+        await transferPlayback(accessTokenRef.current!, device_id);
         
         // Get current playback state
-        const state = await getPlaybackState(accessToken);
+        const state = await getPlaybackState(accessTokenRef.current!);
         if (state) {
           setPlaybackState(state);
           if (state.item) {
@@ -279,7 +297,7 @@ export function useSpotifyPlayer() {
         }
         
         // Broadcast ready state
-        broadcastEvent('track_change', {
+        broadcastEventRef.current?.('track_change', {
           track: state?.item,
           positionMs: state?.progress_ms || 0,
           isPlaying: state?.is_playing || false,
@@ -327,7 +345,7 @@ export function useSpotifyPlayer() {
       setDuration(duration);
       
       // Broadcast track change to partner
-      broadcastEvent('track_change', {
+      broadcastEventRef.current?.('track_change', {
         track: current_track ? {
           id: current_track.id,
           name: current_track.name,
@@ -348,16 +366,16 @@ export function useSpotifyPlayer() {
     if (connected) {
       playerRef.current = player;
     }
+    } finally {
+      initializingRef.current = false;
+    }
   }, [
-    accessToken,
-    currentRoom,
-    volume,
+    roomCodeForPlayer,
     setDevice,
     setPlaybackState,
     setCurrentTrack,
     setDuration,
     setProgress,
-    broadcastEvent,
   ]);
   
   // Load Spotify SDK script
@@ -692,6 +710,7 @@ export function useSpotifyPlayer() {
       }
       if (playerRef.current) {
         playerRef.current.disconnect();
+        playerRef.current = null;
       }
       releaseWakeLock();
     };
