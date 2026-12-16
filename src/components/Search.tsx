@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, X, Plus, Play, Check, Music, Clock, ListMusic } from 'lucide-react';
+import { Search, X, Plus, Play, Check, Music, ListMusic } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { getSpotifyPlaybackErrorMessage, searchTracks } from '@/lib/spotify';
@@ -229,7 +229,7 @@ export function SearchPanel({
   
   return (
     <motion.div
-      className={embedded ? 'w-full min-w-0' : 'fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50'}
+      className={embedded ? 'w-full min-w-0 max-w-full' : 'fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50'}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -239,7 +239,7 @@ export function SearchPanel({
         initial={{ scale: 0.9, y: 20 }}
         animate={{ scale: 1, y: 0 }}
         exit={{ scale: 0.9, y: 20 }}
-        className={`bg-spotify-gray rounded-2xl w-full ${embedded ? 'h-[calc(100dvh-13rem)] min-h-[18rem] lg:h-[min(20rem,calc(100dvh-25rem))]' : 'max-w-2xl max-h-[calc(100dvh-2rem)] sm:max-h-[80vh]'} flex flex-col border border-white/10 shadow-2xl`}
+        className={`bg-spotify-gray rounded-2xl w-full min-w-0 ${embedded ? 'h-[calc(100dvh-13rem)] min-h-[18rem] lg:h-[min(20rem,calc(100dvh-25rem))]' : 'max-w-2xl max-h-[calc(100dvh-2rem)] sm:max-h-[80vh]'} flex flex-col border border-white/10 shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -298,7 +298,7 @@ export function SearchPanel({
         <div className="flex gap-2 p-3 border-b border-white/10">
           <button
             type="button"
-            className={`flex-1 min-h-11 flex items-center justify-center gap-2 rounded-xl text-sm font-medium ${
+            className={`flex-1 min-w-0 min-h-11 flex items-center justify-center gap-2 rounded-xl text-sm font-medium ${
               activeTab === 'search' ? 'bg-white/10 text-white' : 'text-spotify-lightgray hover:bg-white/5'
             }`}
             onClick={() => setActiveTab('search')}
@@ -309,7 +309,7 @@ export function SearchPanel({
           </button>
           <button
             type="button"
-            className={`flex-1 min-h-11 flex items-center justify-center gap-2 rounded-xl text-sm font-medium ${
+            className={`flex-1 min-w-0 min-h-11 flex items-center justify-center gap-2 rounded-xl text-sm font-medium ${
               activeTab === 'playlists' ? 'bg-white/10 text-white' : 'text-spotify-lightgray hover:bg-white/5'
             }`}
             onClick={() => setActiveTab('playlists')}
@@ -323,7 +323,7 @@ export function SearchPanel({
         {/* Results */}
         <div
           ref={resultsRef}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 sm:p-4"
+          className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-2 sm:p-4"
         >
           {activeTab === 'search' ? (
             <>
@@ -399,20 +399,14 @@ export function SearchPanel({
                 <div className="flex-1 min-w-0">
                   <p className="text-white font-medium truncate">{track.name}</p>
                   <p className="text-spotify-lightgray/60 text-xs sm:text-sm truncate">
-                    {track.artists.map(a => a.name).join(', ')} · {track.album.name}
+                    {track.artists.map(a => a.name).join(', ')} · {track.album.name} · {formatDuration(track.duration_ms)}
                   </p>
                 </div>
-                <div className="hidden sm:flex items-center gap-2 text-spotify-lightgray/60 text-sm">
-                  <span className="flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5" />
-                    {formatDuration(track.duration_ms)}
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-0.5 sm:ml-auto sm:gap-2">
+                <div className="flex shrink-0 items-center gap-0.5 sm:ml-auto sm:gap-1">
                   <motion.button
                     whileTap={{ scale: 0.9 }}
                     whileHover={{ scale: 1.1 }}
-                    className={`h-11 w-11 min-h-11 shrink-0 flex items-center justify-center gap-1.5 rounded-full transition-colors sm:w-auto sm:px-3 ${
+                    className={`h-11 w-11 min-h-11 shrink-0 flex items-center justify-center rounded-full transition-colors ${
                       addedTrackId === track.id
                         ? 'text-spotify-green bg-spotify-green/10'
                         : 'text-spotify-lightgray/70 hover:text-spotify-green hover:bg-white/10'
@@ -425,14 +419,11 @@ export function SearchPanel({
                     }}
                   >
                     {addedTrackId === track.id ? <Check className="w-4 h-4" /> : <Plus className="w-5 h-5" />}
-                    <span className="hidden text-xs font-medium sm:inline">
-                      {addedTrackId === track.id ? 'Added ✓' : 'Queue'}
-                    </span>
                   </motion.button>
                   <motion.button
                     whileTap={{ scale: 0.9 }}
                     whileHover={{ scale: 1.1 }}
-                    className="h-11 w-11 min-h-11 shrink-0 flex items-center justify-center gap-1.5 rounded-full text-spotify-green hover:bg-white/10 transition-colors sm:w-auto sm:px-3"
+                    className="h-11 w-11 min-h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-green hover:bg-white/10 transition-colors"
                     aria-label={`Play ${track.name} now`}
                     title="Play now"
                     onClick={(e) => {
@@ -441,7 +432,6 @@ export function SearchPanel({
                     }}
                   >
                     <Play className="w-5 h-5 fill-current" />
-                    <span className="hidden text-xs font-medium sm:inline">Play</span>
                   </motion.button>
                 </div>
               </motion.div>
