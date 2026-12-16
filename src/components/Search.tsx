@@ -385,7 +385,7 @@ export function SearchPanel({
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 20 }}
                 transition={{ delay: index * 0.02 }}
-                className={`flex items-center gap-2 sm:gap-3 p-2 sm:p-3 rounded-xl hover:bg-white/5 transition-colors cursor-pointer ${
+                className={`grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-2 p-2 sm:flex sm:gap-3 sm:p-3 rounded-xl hover:bg-white/5 transition-colors cursor-pointer ${
                   index === selectedIndex ? 'bg-white/10 outline outline-1 outline-spotify-green' : ''
                 }`}
                 onClick={() => handlePlayNow(track)}
@@ -408,40 +408,42 @@ export function SearchPanel({
                     {formatDuration(track.duration_ms)}
                   </span>
                 </div>
-                <motion.button
-                  whileTap={{ scale: 0.9 }}
-                  whileHover={{ scale: 1.1 }}
-                  className={`min-h-11 shrink-0 flex items-center justify-center gap-1.5 px-2 sm:px-3 rounded-full transition-colors ${
-                    addedTrackId === track.id
-                      ? 'text-spotify-green bg-spotify-green/10'
-                      : 'text-spotify-lightgray/70 hover:text-spotify-green hover:bg-white/10'
-                  }`}
-                  aria-label={`Add ${track.name} to queue`}
-                  title={addedTrackId === track.id ? 'Added to queue' : 'Add to queue'}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleAddTrack(track);
-                  }}
-                >
-                  {addedTrackId === track.id ? <Check className="w-4 h-4" /> : <Plus className="w-5 h-5" />}
-                  <span className="text-[10px] sm:text-xs font-medium">
-                    {addedTrackId === track.id ? 'Added ✓' : 'Queue'}
-                  </span>
-                </motion.button>
-                <motion.button
-                  whileTap={{ scale: 0.9 }}
-                  whileHover={{ scale: 1.1 }}
-                  className="min-h-11 shrink-0 flex items-center justify-center gap-1.5 px-2 sm:px-3 rounded-full text-spotify-green hover:bg-white/10 transition-colors"
-                  aria-label={`Play ${track.name} now`}
-                  title="Play now"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handlePlayNow(track);
-                  }}
-                >
-                  <Play className="w-5 h-5 fill-current" />
-                  <span className="text-[10px] sm:text-xs font-medium">Play</span>
-                </motion.button>
+                <div className="col-span-2 grid grid-cols-2 gap-2 sm:ml-auto sm:flex">
+                  <motion.button
+                    whileTap={{ scale: 0.95 }}
+                    whileHover={{ scale: 1.03 }}
+                    className={`min-h-11 flex min-w-0 items-center justify-center gap-1.5 rounded-lg border px-2 sm:rounded-full sm:px-3 transition-colors ${
+                      addedTrackId === track.id
+                        ? 'border-spotify-green/30 bg-spotify-green/10 text-spotify-green'
+                        : 'border-white/10 bg-white/5 text-spotify-lightgray/80 hover:text-spotify-green hover:bg-white/10'
+                    }`}
+                    aria-label={`Add ${track.name} to queue`}
+                    title={addedTrackId === track.id ? 'Added to queue' : 'Add to queue'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleAddTrack(track);
+                    }}
+                  >
+                    {addedTrackId === track.id ? <Check className="h-4 w-4 shrink-0" /> : <Plus className="h-4 w-4 shrink-0" />}
+                    <span className="truncate text-xs font-medium">
+                      {addedTrackId === track.id ? 'Added ✓' : 'Add to queue'}
+                    </span>
+                  </motion.button>
+                  <motion.button
+                    whileTap={{ scale: 0.95 }}
+                    whileHover={{ scale: 1.03 }}
+                    className="min-h-11 flex min-w-0 items-center justify-center gap-1.5 rounded-lg border border-spotify-green/30 bg-spotify-green/10 px-2 text-spotify-green transition-colors hover:bg-spotify-green/20 sm:rounded-full sm:px-3"
+                    aria-label={`Play ${track.name} now`}
+                    title="Play now"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handlePlayNow(track);
+                    }}
+                  >
+                    <Play className="h-4 w-4 shrink-0 fill-current" />
+                    <span className="truncate text-xs font-medium">Play now</span>
+                  </motion.button>
+                </div>
               </motion.div>
             ))}
           </AnimatePresence>
