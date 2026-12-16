@@ -217,8 +217,9 @@ export function RoomLobby() {
                 <h2 className="text-xl font-bold text-white">Join Room</h2>
                 <motion.button
                   whileTap={{ scale: 0.9 }}
-                  className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+                  className="w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
                   onClick={() => setShowJoinModal(false)}
+                  aria-label="Close join room dialog"
                 >
                   <X className="w-5 h-5" />
                 </motion.button>
@@ -320,8 +321,9 @@ function RoomView() {
       <header className="px-6 py-4 flex items-center justify-between border-b border-white/10">
         <motion.button
           whileTap={{ scale: 0.95 }}
-          className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+          className="w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
           onClick={handleLeave}
+          aria-label="Leave room"
         >
           <ArrowLeft className="w-5 h-5" />
         </motion.button>
@@ -335,8 +337,9 @@ function RoomView() {
         
         <motion.button
           whileTap={{ scale: 0.95 }}
-          className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+          className="w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
           onClick={() => setShowInviteLink(true)}
+          aria-label="Invite friends"
         >
           <Share2 className="w-5 h-5" />
         </motion.button>
@@ -407,8 +410,9 @@ function RoomView() {
             <div className="flex items-center gap-2">
               <motion.button
                 whileTap={{ scale: 0.95 }}
-                className="px-3 py-1.5 text-sm font-medium text-spotify-lightgray hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+                className="w-11 h-11 flex items-center justify-center text-sm font-medium text-spotify-lightgray hover:text-white hover:bg-white/10 rounded-lg transition-colors"
                 onClick={handleCopyInvite}
+                aria-label={copied ? 'Invite link copied' : 'Copy invite link'}
               >
                 {copied ? (
                   <Check className="w-4 h-4" />
@@ -445,8 +449,9 @@ function RoomView() {
                 <h2 className="text-xl font-bold text-white">Invite Link</h2>
                 <motion.button
                   whileTap={{ scale: 0.9 }}
-                  className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+                  className="w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
                   onClick={() => setShowInviteLink(false)}
+                  aria-label="Close invite link dialog"
                 >
                   <X className="w-5 h-5" />
                 </motion.button>
@@ -465,6 +470,7 @@ function RoomView() {
                     whileTap={{ scale: 0.95 }}
                     className="px-4 py-3 bg-spotify-green text-black font-semibold rounded-xl"
                     onClick={handleCopyInvite}
+                    aria-label={copied ? 'Invite link copied' : 'Copy invite link'}
                   >
                     {copied ? <Check className="w-5 h-5" /> : <Copy className="w-5 h-5" />}
                   </motion.button>
