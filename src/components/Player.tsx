@@ -98,6 +98,7 @@ export function Player() {
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
   const progressRef = useRef<HTMLDivElement>(null);
+  const isProgressDraggingRef = useRef(false);
   const volumeRef = useRef<HTMLDivElement>(null);
   const isVolumeDraggingRef = useRef(false);
   
@@ -106,25 +107,70 @@ export function Player() {
     initializePlayer();
   }, [initializePlayer]);
   
-  // Handle progress bar click
-  const handleProgressClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!progressRef.current) return;
+  const getProgressAtPointer = (clientX: number) => {
+    if (!progressRef.current || durationMs <= 0) return null;
     const rect = progressRef.current.getBoundingClientRect();
-    const percent = (e.clientX - rect.left) / rect.width;
-    const positionMs = Math.min(Math.max(percent * durationMs, 0), durationMs);
-    seek(positionMs);
+    if (rect.width === 0) return null;
+    const percent = Math.min(Math.max((clientX - rect.left) / rect.width, 0), 1);
+    return percent * durationMs;
   };
-  
-  // Handle progress bar hover
-  const handleProgressHover = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!progressRef.current) return;
-    const rect = progressRef.current.getBoundingClientRect();
-    const percent = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0), 1);
-    setHoverProgress(percent * durationMs);
+
+  const handleProgressPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const positionMs = getProgressAtPointer(e.clientX);
+    if (positionMs === null) return;
+
+    e.preventDefault();
+    isProgressDraggingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setHoverProgress(positionMs);
   };
-  
-  const handleProgressLeave = () => {
+
+  const handleProgressPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const positionMs = getProgressAtPointer(e.clientX);
+    if (positionMs === null) return;
+    if (isProgressDraggingRef.current || e.pointerType === 'mouse') {
+      setHoverProgress(positionMs);
+    }
+  };
+
+  const handleProgressPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isProgressDraggingRef.current) return;
+
+    isProgressDraggingRef.current = false;
+    const positionMs = getProgressAtPointer(e.clientX);
     setHoverProgress(null);
+    if (positionMs !== null) seek(positionMs);
+  };
+
+  const handleProgressPointerCancel = () => {
+    isProgressDraggingRef.current = false;
+    setHoverProgress(null);
+  };
+
+  const handleProgressKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    let positionMs: number;
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'ArrowDown':
+        positionMs = Math.max(progressMs - 5000, 0);
+        break;
+      case 'ArrowRight':
+      case 'ArrowUp':
+        positionMs = Math.min(progressMs + 5000, durationMs);
+        break;
+      case 'Home':
+        positionMs = 0;
+        break;
+      case 'End':
+        positionMs = durationMs;
+        break;
+      default:
+        return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+    seek(positionMs);
   };
   
   // Handle volume slider
@@ -379,10 +425,24 @@ export function Player() {
       <div className="px-8 pb-4 relative z-10">
         <div
           ref={progressRef}
-          className="relative h-1.5 rounded-full bg-spotify-gray cursor-pointer"
-          onClick={handleProgressClick}
-          onMouseMove={handleProgressHover}
-          onMouseLeave={handleProgressLeave}
+          role="slider"
+          aria-label="Playback position"
+          aria-orientation="horizontal"
+          aria-valuemin={0}
+          aria-valuemax={durationMs}
+          aria-valuenow={progressMs}
+          aria-valuetext={`${formatTime(progressMs)} of ${formatTime(durationMs)}`}
+          tabIndex={0}
+          className="relative h-1.5 rounded-full bg-spotify-gray cursor-pointer touch-none"
+          onPointerDown={handleProgressPointerDown}
+          onPointerMove={handleProgressPointerMove}
+          onPointerUp={handleProgressPointerUp}
+          onPointerCancel={handleProgressPointerCancel}
+          onLostPointerCapture={handleProgressPointerCancel}
+          onPointerLeave={() => {
+            if (!isProgressDraggingRef.current) setHoverProgress(null);
+          }}
+          onKeyDown={handleProgressKeyDown}
         >
           {/* Background progress */}
           <div
