@@ -5,7 +5,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useRoomStore } from '@/stores/roomStore';
 import { useRoomSync } from '@/hooks/useRoomSync';
-import { createRoomChannel } from '@/lib/supabase';
+import { createRoomChannel, getRoomRealtimeToken, supabase } from '@/lib/supabase';
 import {
   transferPlayback,
   startPlayback,
@@ -655,88 +655,146 @@ export function useSpotifyPlayer() {
   // Initialize Supabase Realtime channel (once per room)
   const roomCode = currentRoom?.code;
   useEffect(() => {
-    if (!roomCode || !userId) return;
-    
-    const channel = createRoomChannel(roomCode, userId);
-    
-    // Add broadcast callback
-    channel
-      .on('broadcast', { event: 'sync' }, ({ payload }: { payload: SyncEvent }) => {
-        handleSyncEventRef.current(payload);
-      });
-    
-    // Presence: who else is in the room right now. Someone who closes their tab or loses
-    // their connection drops out by themselves, so the badge never gets stuck.
+    if (!roomCode || !userId || !accessToken) return;
+
     const noPartner = { connected: false, name: null, avatar: null, status: 'disconnected' as const, device: null };
-    channel.on('presence', { event: 'sync' }, () => {
-      const others = Object.entries(channel.presenceState() as Record<string, any[]>)
-        .filter(([key, metas]) => key !== userId && metas.length > 0);
-      
-      // Keep the member list in the room lobby live too: me, plus whoever is here now.
-      const { currentRoom: room, members, setMembers } = useRoomStore.getState();
-      const self = members.find((m) => m.user_id === userId);
-      const present: RoomMember[] = others.map(([key, metas]) => ({
-        user_id: key,
-        display_name: metas[0].name || 'Anonymous',
-        avatar_url: metas[0].avatar ?? null,
-        device_name: metas[0].device ?? null,
-        status: metas[0].status ?? 'synced',
-        is_host: room?.host_id === key,
-        last_seen: new Date().toISOString(),
-      }));
-      setMembers([...(self ? [self] : []), ...present].sort((a, b) => Number(b.is_host) - Number(a.is_host)));
-      
-      if (others.length === 0) {
-        setPartnerInfo(noPartner);
-        return;
-      }
-      const partner = others[0][1][0];
-      setPartnerInfo({
-        connected: true,
-        name: partner.name ?? null,
-        avatar: partner.avatar ?? null,
-        status: partner.status ?? 'synced',
-        device: partner.device ?? null,
-      });
-    });
-    
-    // Subscribe, then announce ourselves
-    channel.subscribe((status) => {
-      console.log('Realtime channel status:', status);
-      if (status === 'SUBSCRIBED') {
-        const me = useAuthStore.getState().user;
-        channel.track({
-          name: me?.display_name || 'Anonymous',
-          avatar: me?.images?.[0]?.url || null,
-          device: 'Web Player',
-          status: 'synced',
+    let active = true;
+    let channel: ReturnType<typeof createRoomChannel> | null = null;
+    let authRefreshInterval: number | null = null;
+    let authRefreshErrorNotified = false;
+    let channelErrorNotified = false;
+
+    const initializeRoomChannel = async () => {
+      try {
+        const realtimeToken = await getRoomRealtimeToken(roomCode, accessToken);
+        if (!active) return;
+        await supabase.realtime.setAuth(realtimeToken);
+        if (!active) return;
+
+        const roomChannel = createRoomChannel(roomCode, userId);
+        channel = roomChannel;
+        roomChannel
+          .on('broadcast', { event: 'sync' }, ({ payload }: { payload: SyncEvent }) => {
+            handleSyncEventRef.current(payload);
+          });
+
+        // Presence: who else is in the room right now. Someone who closes their tab or loses
+        // their connection drops out by themselves, so the badge never gets stuck.
+        roomChannel.on('presence', { event: 'sync' }, () => {
+          const others = Object.entries(roomChannel.presenceState() as Record<string, any[]>)
+            .filter(([key, metas]) => key !== userId && metas.length > 0);
+
+          // Keep the member list in the room lobby live too: me, plus whoever is here now.
+          const { currentRoom: room, members, setMembers } = useRoomStore.getState();
+          const self = members.find((member) => member.user_id === userId);
+          const present: RoomMember[] = others.map(([key, metas]) => ({
+            user_id: key,
+            display_name: metas[0].name || 'Anonymous',
+            avatar_url: metas[0].avatar ?? null,
+            device_name: metas[0].device ?? null,
+            status: metas[0].status ?? 'synced',
+            is_host: room?.host_id === key,
+            last_seen: new Date().toISOString(),
+          }));
+          setMembers([...(self ? [self] : []), ...present].sort((a, b) => Number(b.is_host) - Number(a.is_host)));
+
+          if (others.length === 0) {
+            setPartnerInfo(noPartner);
+            return;
+          }
+          const partner = others[0][1][0];
+          setPartnerInfo({
+            connected: true,
+            name: partner.name ?? null,
+            avatar: partner.avatar ?? null,
+            status: partner.status ?? 'synced',
+            device: partner.device ?? null,
+          });
         });
-        const roomState = useRoomStore.getState();
-        if (!roomState.isHost) {
-          channel.send({
-            type: 'broadcast',
-            event: 'sync',
-            payload: {
-              eventId: generateEventId(),
-              senderId: userId,
-              type: 'request_sync',
-              payload: {},
-              timestamp: Date.now(),
-              updatedAt: Date.now(),
-            } satisfies SyncEvent,
+
+        channelRef.current = roomChannel;
+        roomChannel.subscribe((status) => {
+          console.log('Realtime channel status:', status);
+          if (
+            (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT')
+            && !channelErrorNotified
+          ) {
+            channelErrorNotified = true;
+            usePlayerStore.getState().addToast({
+              message: 'Could not join the secure room channel. Check the Supabase security migration and try again.',
+              type: 'error',
+            });
+          }
+          if (status === 'SUBSCRIBED') {
+            channelErrorNotified = false;
+            const me = useAuthStore.getState().user;
+            roomChannel.track({
+              name: me?.display_name || 'Anonymous',
+              avatar: me?.images?.[0]?.url || null,
+              device: 'Web Player',
+              status: 'synced',
+            });
+            const roomState = useRoomStore.getState();
+            if (!roomState.isHost) {
+              roomChannel.send({
+                type: 'broadcast',
+                event: 'sync',
+                payload: {
+                  eventId: generateEventId(),
+                  senderId: userId,
+                  type: 'request_sync',
+                  payload: {},
+                  timestamp: Date.now(),
+                  updatedAt: Date.now(),
+                } satisfies SyncEvent,
+              });
+            }
+          }
+        });
+
+        authRefreshInterval = window.setInterval(() => {
+          void (async () => {
+            try {
+              const refreshedToken = await getRoomRealtimeToken(roomCode, accessTokenRef.current || accessToken);
+              if (!active) return;
+              await supabase.realtime.setAuth(refreshedToken);
+              authRefreshErrorNotified = false;
+            } catch (error) {
+              console.error('Realtime authorization refresh failed:', error);
+              if (active && !authRefreshErrorNotified) {
+                authRefreshErrorNotified = true;
+                usePlayerStore.getState().addToast({
+                  message: 'Your secure room connection could not be refreshed. Reload the room to reconnect.',
+                  type: 'error',
+                });
+              }
+            }
+          })();
+        }, 10 * 60 * 1000);
+      } catch (error) {
+        console.error('Realtime channel authorization failed:', error);
+        if (active) {
+          setPartnerInfo(noPartner);
+          usePlayerStore.getState().addToast({
+            message: 'Could not securely connect to the room. Check the room configuration and reload.',
+            type: 'error',
           });
         }
       }
-    });
-    
-    channelRef.current = channel;
-    
+    };
+
+    void initializeRoomChannel();
+
     return () => {
-      channel.unsubscribe();
-      channelRef.current = null;
+      active = false;
+      if (authRefreshInterval !== null) window.clearInterval(authRefreshInterval);
+      if (channel) {
+        if (channelRef.current === channel) channelRef.current = null;
+        void supabase.removeChannel(channel);
+      }
       setPartnerInfo(noPartner);
     };
-  }, [roomCode, userId, setPartnerInfo]);
+  }, [roomCode, userId, accessToken, setPartnerInfo, generateEventId]);
 
   useEffect(() => {
     if (!roomCode || !isHost || !deviceId) return;

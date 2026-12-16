@@ -105,5 +105,7 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.join_room_with_capacity(TEXT, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.join_room_with_capacity(TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+REVOKE ALL ON FUNCTION public.join_room_with_capacity(TEXT, TEXT, TEXT, TEXT, TEXT)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.join_room_with_capacity(TEXT, TEXT, TEXT, TEXT, TEXT)
+  TO service_role;
