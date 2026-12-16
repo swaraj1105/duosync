@@ -3,13 +3,12 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { LogOut, Search, X } from 'lucide-react';
+import { LogOut, X } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useRoomStore } from '@/stores/roomStore';
 import { RoomLobby } from '@/components/Room';
 import { Player } from '@/components/Player';
-import { SearchPanel } from '@/components/Search';
 import type { ToastNotification } from '@/types';
 
 function getCookie(name: string): string | null {
@@ -34,7 +33,7 @@ function ToastBanner({ toast }: { toast: ToastNotification }) {
       animate={{ opacity: 1, y: 0, x: 0 }}
       exit={{ opacity: 0, y: -20, x: 50 }}
       role={toast.type === 'error' ? 'alert' : 'status'}
-      className={`fixed bottom-8 right-8 px-4 py-3 rounded-lg shadow-xl text-sm font-medium z-50 flex items-center gap-2 max-w-sm ${
+      className={`fixed bottom-24 right-4 sm:bottom-8 sm:right-8 px-4 py-3 rounded-lg shadow-xl text-sm font-medium z-50 flex items-center gap-2 max-w-[calc(100vw-2rem)] sm:max-w-sm ${
         toast.type === 'success' ? 'bg-green-600' :
         toast.type === 'error' ? 'bg-red-600' :
         toast.type === 'warning' ? 'bg-yellow-600' :
@@ -59,12 +58,7 @@ export default function Home() {
   const { isAuthenticated, user, setAuth, logout } = useAuthStore();
   const { currentRoom } = useRoomStore();
   const { toasts } = usePlayerStore();
-  const [showSearch, setShowSearch] = useState(false);
   const [hydrated, setHydrated] = useState(false);
-
-  useEffect(() => {
-    if (!currentRoom) setShowSearch(false);
-  }, [currentRoom]);
   
   // Hydrate auth from cookies on mount
   useEffect(() => {
@@ -139,32 +133,7 @@ export default function Home() {
               <span className="text-xl font-bold gradient-text">DuoSync</span>
             </motion.div>
             
-            <div className="flex items-center gap-4">
-              {currentRoom && (
-                <>
-                  <motion.button
-                    whileTap={{ scale: 0.95 }}
-                    whileHover={{ scale: 1.05 }}
-                    className="hidden md:flex items-center gap-2 px-4 py-2 bg-white/10 rounded-xl text-spotify-lightgray hover:text-white hover:bg-white/20 transition-colors"
-                    onClick={() => setShowSearch(true)}
-                    aria-label="Search tracks and playlists"
-                  >
-                    <Search className="w-4 h-4" />
-                    <span>Search</span>
-                  </motion.button>
-
-                  <motion.button
-                    whileTap={{ scale: 0.95 }}
-                    whileHover={{ scale: 1.05 }}
-                    className="md:hidden p-2 rounded-xl text-spotify-lightgray hover:text-white hover:bg-white/10"
-                    onClick={() => setShowSearch(true)}
-                    aria-label="Search tracks and playlists"
-                  >
-                    <Search className="w-5 h-5" />
-                  </motion.button>
-                </>
-              )}
-              
+            <div className="flex items-center gap-3">
               {/* User Avatar */}
               {user?.images?.[0]?.url && (
                 <img
@@ -189,7 +158,7 @@ export default function Home() {
       )}
       
       {/* Main Content */}
-      <main className="flex-1 pt-16 pb-20 px-4">
+      <main className="flex-1 pt-16 pb-8 px-3 sm:px-4">
         <div className="max-w-7xl mx-auto w-full">
           {/* Room Lobby / Player */}
           <RoomLobby />
@@ -206,15 +175,6 @@ export default function Home() {
           )}
         </div>
       </main>
-      
-      {/* Search Panel */}
-      <AnimatePresence>
-        {showSearch && (
-          <SearchPanel
-            onClose={() => setShowSearch(false)}
-          />
-        )}
-      </AnimatePresence>
       
       {/* Global Toast Notifications */}
       <AnimatePresence>
