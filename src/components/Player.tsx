@@ -15,6 +15,9 @@ import {
   ListMusic,
   Search,
   Trash2,
+  GripVertical,
+  ChevronUp,
+  ChevronDown,
   Music,
   Radio,
 } from 'lucide-react';
@@ -40,6 +43,7 @@ function SharedQueuePanel({
   members,
   onPlayTrack,
   onRemoveTrack,
+  onReorderTrack,
   onClearQueue,
   onOpenSearch,
 }: {
@@ -48,9 +52,12 @@ function SharedQueuePanel({
   members: RoomMember[];
   onPlayTrack: (track: QueuedTrack) => void;
   onRemoveTrack: (trackId: string) => void;
+  onReorderTrack: (fromIndex: number, toIndex: number) => void;
   onClearQueue: () => void;
   onOpenSearch: () => void;
 }) {
+  const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+
   return (
     <section id="shared-queue" className="h-[min(20rem,calc(100dvh-25rem))] min-h-64 flex flex-col rounded-2xl border border-white/10 bg-spotify-gray/80 overflow-hidden">
       <header className="flex items-center justify-between gap-3 p-4 border-b border-white/10">
@@ -93,9 +100,24 @@ function SharedQueuePanel({
               return (
                 <li
                   key={`${track.id}-${index}`}
-                  className="flex items-center gap-2 p-2 rounded-xl hover:bg-white/5 transition-colors"
+                  className={`flex min-w-0 items-center gap-1 p-1 rounded-xl transition-colors sm:gap-2 sm:p-2 ${
+                    draggedIndex === index ? 'bg-white/10 opacity-50' : 'hover:bg-white/5'
+                  }`}
+                  onDragOver={(event) => {
+                    if (draggedIndex === null || draggedIndex === index) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const fromIndex = Number(event.dataTransfer.getData('text/plain'));
+                    if (Number.isInteger(fromIndex) && fromIndex >= 0 && fromIndex < queue.length && fromIndex !== index) {
+                      onReorderTrack(fromIndex, index);
+                    }
+                    setDraggedIndex(null);
+                  }}
                 >
-                  <span className="w-5 text-right text-xs text-spotify-lightgray/45">{index + 1}</span>
+                  <span className="hidden w-5 text-right text-xs text-spotify-lightgray/45 sm:block">{index + 1}</span>
                   <img
                     src={track.album.images[1]?.url || track.album.images[0]?.url || '/placeholder-album.png'}
                     alt=""
@@ -109,7 +131,42 @@ function SharedQueuePanel({
                   </div>
                   <button
                     type="button"
-                    className="w-10 h-10 shrink-0 flex items-center justify-center rounded-full text-spotify-green hover:bg-white/10"
+                    draggable
+                    className="hidden h-10 w-8 shrink-0 cursor-grab items-center justify-center rounded-full text-spotify-lightgray/60 hover:bg-white/10 hover:text-white active:cursor-grabbing sm:flex"
+                    onDragStart={(event) => {
+                      event.dataTransfer.effectAllowed = 'move';
+                      event.dataTransfer.setData('text/plain', String(index));
+                      setDraggedIndex(index);
+                    }}
+                    onDragEnd={() => setDraggedIndex(null)}
+                    aria-label={`Drag to move ${track.name}`}
+                    title="Drag to reorder"
+                  >
+                    <GripVertical className="h-4 w-4" />
+                  </button>
+                  <div className="flex shrink-0 flex-col sm:hidden">
+                    <button
+                      type="button"
+                      className="flex h-7 w-8 items-center justify-center rounded text-spotify-lightgray/70 hover:bg-white/10 disabled:opacity-30"
+                      onClick={() => onReorderTrack(index, index - 1)}
+                      disabled={index === 0}
+                      aria-label={`Move ${track.name} up`}
+                    >
+                      <ChevronUp className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      className="flex h-7 w-8 items-center justify-center rounded text-spotify-lightgray/70 hover:bg-white/10 disabled:opacity-30"
+                      onClick={() => onReorderTrack(index, index + 1)}
+                      disabled={index === queue.length - 1}
+                      aria-label={`Move ${track.name} down`}
+                    >
+                      <ChevronDown className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 flex items-center justify-center rounded-full text-spotify-green hover:bg-white/10"
                     onClick={() => onPlayTrack(track)}
                     aria-label={`Play ${track.name} now`}
                     title="Play now"
@@ -118,7 +175,7 @@ function SharedQueuePanel({
                   </button>
                   <button
                     type="button"
-                    className="w-10 h-10 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray/60 hover:text-red-400 hover:bg-white/10"
+                    className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray/60 hover:text-red-400 hover:bg-white/10"
                     onClick={() => onRemoveTrack(track.id)}
                     aria-label={`Remove ${track.name} from the shared queue`}
                     title="Remove from shared queue"
@@ -164,6 +221,7 @@ export function Player() {
     toggleShuffle,
     toggleRepeat,
     removeQueuedTrack,
+    reorderQueuedTracks,
     clearQueuedTracks,
     activateAudio,
     sendReaction,
@@ -477,6 +535,7 @@ export function Player() {
                 members={members}
                 onPlayTrack={(track) => { void handleQueueTrackPlay(track); }}
                 onRemoveTrack={(trackId) => { void removeQueuedTrack(trackId); }}
+                onReorderTrack={(fromIndex, toIndex) => { void reorderQueuedTracks(fromIndex, toIndex); }}
                 onClearQueue={() => { void clearQueuedTracks(); }}
                 onOpenSearch={() => {
                   setActiveTab('search');

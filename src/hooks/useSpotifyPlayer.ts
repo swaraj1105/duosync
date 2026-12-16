@@ -1119,14 +1119,14 @@ export function useSpotifyPlayer() {
   }, [accessToken, deviceId, removeFromQueueStore, broadcastEvent]);
   
   const reorderQueuedTracks = useCallback(async (fromIndex: number, toIndex: number) => {
-    if (!accessToken || !deviceId) return;
+    if (fromIndex === toIndex) return;
     
     // Optimistic update
     reorderQueue(fromIndex, toIndex);
     
     // Note: Spotify API doesn't support reordering queue directly
     broadcastEvent('queue_reorder', { fromIndex, toIndex });
-  }, [accessToken, deviceId, reorderQueue, broadcastEvent]);
+  }, [reorderQueue, broadcastEvent]);
 
   const clearQueuedTracks = useCallback(async () => {
     clearQueueStore();
