@@ -50,7 +50,11 @@ export async function GET(request: NextRequest) {
     const user = await getUserProfile(tokens.access_token);
     
     // Create response with tokens in cookies
-    const response = NextResponse.redirect(new URL('/', baseUrl));
+    const redirectPath = request.cookies.get('spotify_auth_redirect')?.value || '/';
+    const safeRedirectPath = redirectPath.startsWith('/') && !redirectPath.startsWith('//')
+      ? redirectPath
+      : '/';
+    const response = NextResponse.redirect(new URL(safeRedirectPath, baseUrl));
     
     const cookieOptions = {
       httpOnly: false,
@@ -66,10 +70,12 @@ export async function GET(request: NextRequest) {
       maxAge: tokens.expires_in,
     });
     
-    response.cookies.set('spotify_refresh_token', tokens.refresh_token, {
-      ...cookieOptions,
-      maxAge: 60 * 60 * 24 * 30, // 30 days
-    });
+    if (tokens.refresh_token) {
+      response.cookies.set('spotify_refresh_token', tokens.refresh_token, {
+        ...cookieOptions,
+        maxAge: 60 * 60 * 24 * 30, // 30 days
+      });
+    }
     
     response.cookies.set('spotify_user', JSON.stringify(user), {
       ...cookieOptions,
@@ -79,6 +85,7 @@ export async function GET(request: NextRequest) {
     // Clear temporary cookies
     response.cookies.delete('spotify_code_verifier');
     response.cookies.delete('spotify_auth_state');
+    response.cookies.delete('spotify_auth_redirect');
     
     console.log('Auth cookies set, redirecting to:', baseUrl);
     return response;

@@ -16,6 +16,7 @@ interface PlayerState {
   // Queue
   queue: QueuedTrack[];
   queueVersion: number;
+  queueTrackHandler: ((track: QueuedTrack) => Promise<void>) | null;
   
   // Sync state
   isSynced: boolean;
@@ -48,7 +49,8 @@ interface PlayerState {
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
   incrementQueueVersion: () => void;
-  queueTrack: (track: QueuedTrack) => void;
+  queueTrack: (track: QueuedTrack) => Promise<void>;
+  setQueueTrackHandler: (handler: ((track: QueuedTrack) => Promise<void>) | null) => void;
   
   // Sync actions
   setSynced: (synced: boolean) => void;
@@ -81,6 +83,7 @@ const initialState = {
   deviceName: null,
   queue: [],
   queueVersion: 0,
+  queueTrackHandler: null,
   isSynced: false,
   partnerConnected: false,
   partnerName: null,
@@ -155,10 +158,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   
   incrementQueueVersion: () => set((prev) => ({ queueVersion: prev.queueVersion + 1 })),
   
-  queueTrack: (track) => set((prev) => ({ 
-    queue: [...prev.queue, track], 
-    queueVersion: prev.queueVersion + 1 
-  })),
+  queueTrack: async (track) => {
+    const handler = get().queueTrackHandler;
+    if (handler) {
+      await handler(track);
+    } else {
+      set((prev) => ({
+        queue: [...prev.queue, track],
+        queueVersion: prev.queueVersion + 1,
+      }));
+    }
+  },
+
+  setQueueTrackHandler: (handler) => set({ queueTrackHandler: handler }),
   
   setSynced: (isSynced) => set({ isSynced }),
   

@@ -80,7 +80,22 @@ export interface RoomMember {
 export interface SyncEvent {
   eventId: string;
   senderId: string;
-  type: 'play' | 'pause' | 'seek' | 'next' | 'previous' | 'queue_add' | 'queue_remove' | 'queue_reorder' | 'volume' | 'shuffle' | 'repeat' | 'track_change';
+  type:
+    | 'play'
+    | 'pause'
+    | 'seek'
+    | 'next'
+    | 'previous'
+    | 'queue_add'
+    | 'queue_remove'
+    | 'queue_clear'
+    | 'queue_reorder'
+    | 'volume'
+    | 'shuffle'
+    | 'repeat'
+    | 'track_change'
+    | 'request_sync'
+    | 'sync_state';
   payload: any;
   timestamp: number;
   updatedAt: number;
@@ -102,6 +117,6 @@ export interface TokenResponse {
   access_token: string;
   token_type: 'Bearer';
   expires_in: number;
-  refresh_token: string;
+  refresh_token?: string;
   scope: string;
 }

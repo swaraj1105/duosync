@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, X } from 'lucide-react';
+import { LogOut, Search, X } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useRoomStore } from '@/stores/roomStore';
@@ -18,7 +19,8 @@ function getCookie(name: string): string | null {
 }
 
 export default function Home() {
-  const { isAuthenticated, user, setAuth } = useAuthStore();
+  const router = useRouter();
+  const { isAuthenticated, user, setAuth, logout } = useAuthStore();
   const { currentRoom } = useRoomStore();
   const { toasts } = usePlayerStore();
   const [showSearch, setShowSearch] = useState(false);
@@ -52,9 +54,9 @@ export default function Home() {
     const params = new URLSearchParams(window.location.search);
     const roomCode = params.get('room');
     if (roomCode && !currentRoom) {
-      // The room joining will be handled by the RoomLobby component
+      router.replace(`/room/${roomCode.toUpperCase()}`);
     }
-  }, [currentRoom]);
+  }, [currentRoom, router]);
   
   if (!hydrated) {
     return (
@@ -121,6 +123,16 @@ export default function Home() {
                   alt={user.display_name || 'User'}
                   className="w-8 h-8 rounded-full border border-white/10"
                 />
+              )}
+              {isAuthenticated && (
+                <motion.button
+                  whileTap={{ scale: 0.95 }}
+                  className="p-2 rounded-xl text-spotify-lightgray hover:text-white hover:bg-white/10"
+                  onClick={logout}
+                  aria-label="Logout"
+                >
+                  <LogOut className="w-5 h-5" />
+                </motion.button>
               )}
             </div>
           </div>

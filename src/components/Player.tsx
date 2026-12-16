@@ -125,10 +125,13 @@ export function Player() {
     toggleShuffle,
     toggleRepeat,
     queueTrack,
+    removeQueuedTrack,
+    reorderQueuedTracks,
+    clearQueuedTracks,
+    likeTrack,
     initializePlayer,
   } = useSpotifyPlayer();
   
-  const { toasts, addToast, removeToast, removeFromQueue, clearQueue } = usePlayerStore();
   const { userId } = useRoomStore();
   const [isVolumeOpen, setIsVolumeOpen] = useState(false);
   const [isQueueOpen, setIsQueueOpen] = useState(false);
@@ -228,16 +231,6 @@ export function Player() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isPlaying, progressMs, durationMs, volume, play, pause, seek, next, previous, changeVolume, toggleShuffle, toggleRepeat]);
-  
-  // Toast notifications
-  useEffect(() => {
-    if (toasts.length > 0) {
-      const timer = setTimeout(() => {
-        removeToast(toasts[0].id);
-      }, toasts[0].duration || 3000);
-      return () => clearTimeout(timer);
-    }
-  }, [toasts, removeToast]);
   
   if (!currentTrack) {
     return (
@@ -552,14 +545,20 @@ export function Player() {
                     </div>
                     <button
                       className="w-full px-3 py-2 text-left text-sm text-white hover:bg-white/10 flex items-center gap-3"
-                      onClick={() => setIsDeviceMenuOpen(false)}
+                      onClick={() => {
+                        initializePlayer();
+                        setIsDeviceMenuOpen(false);
+                      }}
                     >
                       <Monitor className="w-5 h-5" />
                       <span>Web Player (This Browser)</span>
                     </button>
                     <button
                       className="w-full px-3 py-2 text-left text-sm text-spotify-lightgray hover:text-white hover:bg-white/10 flex items-center gap-3"
-                      onClick={() => setIsDeviceMenuOpen(false)}
+                      onClick={() => {
+                        window.open('https://open.spotify.com', '_blank', 'noopener,noreferrer');
+                        setIsDeviceMenuOpen(false);
+                      }}
                     >
                       <Smartphone className="w-5 h-5" />
                       <span>Open in Spotify App</span>
@@ -574,6 +573,17 @@ export function Player() {
                 whileHover={{ scale: 1.1 }}
                 className="p-2 rounded-full text-spotify-lightgray/70 hover:text-spotify-green hover:bg-white/10 transition-colors"
                 aria-label="Add to liked songs"
+                onClick={async () => {
+                  try {
+                    await likeTrack();
+                  } catch (error) {
+                    console.error('Like track error:', error);
+                    usePlayerStore.getState().addToast({
+                      message: 'Failed to add track to liked songs',
+                      type: 'error',
+                    });
+                  }
+                }}
               >
                 <Heart className="w-5 h-5" />
               </motion.button>
@@ -694,7 +704,7 @@ export function Player() {
                     <motion.button
                       whileTap={{ scale: 0.9 }}
                       className="p-1 rounded text-spotify-lightgray/50 hover:text-red-500 hover:bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity"
-                      onClick={() => removeFromQueue(track.id)}
+                      onClick={() => removeQueuedTrack(track.id)}
                     >
                       <MoreHorizontal className="w-4 h-4" />
                     </motion.button>
@@ -709,7 +719,7 @@ export function Player() {
               <motion.button
                 whileTap={{ scale: 0.98 }}
                 className="w-full py-2 px-4 bg-spotify-gray rounded-lg text-white text-sm font-medium hover:bg-white/10 transition-colors"
-                onClick={() => { clearQueue(); setIsQueueOpen(false); }}
+                onClick={() => { clearQueuedTracks(); setIsQueueOpen(false); }}
               >
                 Clear Queue
               </motion.button>
@@ -718,32 +728,6 @@ export function Player() {
         </motion.div>
       )}
       
-      {/* Toast Notifications */}
-      <AnimatePresence>
-        {toasts.map((toast) => (
-          <motion.div
-            key={toast.id}
-            initial={{ opacity: 0, y: 50, x: 50 }}
-            animate={{ opacity: 1, y: 0, x: 0 }}
-            exit={{ opacity: 0, y: -20, x: 50 }}
-            className={`fixed bottom-8 right-8 px-4 py-3 rounded-lg shadow-xl text-sm font-medium z-50 flex items-center gap-2 max-w-sm ${
-              toast.type === 'success' ? 'bg-green-600' :
-              toast.type === 'error' ? 'bg-red-600' :
-              toast.type === 'warning' ? 'bg-yellow-600' :
-              'bg-blue-600'
-            }`}
-          >
-            <span className="flex-1">{toast.message}</span>
-            <motion.button
-              whileTap={{ scale: 0.8 }}
-              onClick={() => removeToast(toast.id)}
-              className="p-1 rounded hover:bg-white/20"
-            >
-              <MoreHorizontal className="w-4 h-4" />
-            </motion.button>
-          </motion.div>
-        ))}
-      </AnimatePresence>
     </motion.div>
   );
 }

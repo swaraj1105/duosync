@@ -2,6 +2,31 @@ const SPOTIFY_AUTH_URL = 'https://accounts.spotify.com/authorize';
 const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
 
+async function spotifyFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  let response = await fetch(input, init);
+  if (response.status !== 401) return response;
+
+  const refreshResponse = await fetch('/api/auth/refresh', { method: 'POST' });
+  if (!refreshResponse.ok) return response;
+
+  const accessTokenMatch = document.cookie
+    .split('; ')
+    .find((cookie) => cookie.startsWith('spotify_access_token='));
+  if (!accessTokenMatch) return response;
+
+  const accessToken = decodeURIComponent(accessTokenMatch.split('=').slice(1).join('='));
+  const headers = new Headers(init?.headers);
+  headers.set('Authorization', `Bearer ${accessToken}`);
+  response = await fetch(input, { ...init, headers });
+
+  const { useAuthStore } = await import('@/stores/authStore');
+  useAuthStore.setState({
+    accessToken,
+    expiresAt: Date.now() + 55 * 60 * 1000,
+  });
+  return response;
+}
+
 const SCOPES = [
   'streaming',
   'user-read-email',
@@ -118,12 +143,12 @@ export interface TokenResponse {
   access_token: string;
   token_type: 'Bearer';
   expires_in: number;
-  refresh_token: string;
+  refresh_token?: string;
   scope: string;
 }
 
 export async function getUserProfile(accessToken: string): Promise<SpotifyUser> {
-  const response = await fetch(`${SPOTIFY_API_BASE}/me`, {
+  const response = await spotifyFetch(`${SPOTIFY_API_BASE}/me`, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
@@ -137,7 +162,7 @@ export async function getUserProfile(accessToken: string): Promise<SpotifyUser> 
 }
 
 export async function getUserDevices(accessToken: string): Promise<SpotifyDevice[]> {
-  const response = await fetch(`${SPOTIFY_API_BASE}/me/player/devices`, {
+  const response = await spotifyFetch(`${SPOTIFY_API_BASE}/me/player/devices`, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
@@ -152,7 +177,7 @@ export async function getUserDevices(accessToken: string): Promise<SpotifyDevice
 }
 
 export async function transferPlayback(accessToken: string, deviceId: string): Promise<void> {
-  const response = await fetch(`${SPOTIFY_API_BASE}/me/player`, {
+  const response = await spotifyFetch(`${SPOTIFY_API_BASE}/me/player`, {
     method: 'PUT',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -176,7 +201,7 @@ export async function searchTracks(accessToken: string, query: string): Promise<
     limit: '20',
   });
   
-  const response = await fetch(`${SPOTIFY_API_BASE}/search?${params.toString()}`, {
+  const response = await spotifyFetch(`${SPOTIFY_API_BASE}/search?${params.toString()}`, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
@@ -191,7 +216,7 @@ export async function searchTracks(accessToken: string, query: string): Promise<
 }
 
 export async function getTrack(accessToken: string, trackId: string): Promise<SpotifyTrack> {
-  const response = await fetch(`${SPOTIFY_API_BASE}/tracks/${trackId}`, {
+  const response = await spotifyFetch(`${SPOTIFY_API_BASE}/tracks/${trackId}`, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
@@ -218,7 +243,7 @@ export async function startPlayback(accessToken: string, deviceId: string | null
     ? `${SPOTIFY_API_BASE}/me/player/play?device_id=${deviceId}`
     : `${SPOTIFY_API_BASE}/me/player/play`;
   
-  const response = await fetch(url, {
+  const response = await spotifyFetch(url, {
     method: 'PUT',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -237,7 +262,7 @@ export async function pausePlayback(accessToken: string, deviceId: string | null
     ? `${SPOTIFY_API_BASE}/me/player/pause?device_id=${deviceId}`
     : `${SPOTIFY_API_BASE}/me/player/pause`;
   
-  const response = await fetch(url, {
+  const response = await spotifyFetch(url, {
     method: 'PUT',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -254,7 +279,7 @@ export async function seekPlayback(accessToken: string, positionMs: number, devi
     ? `${SPOTIFY_API_BASE}/me/player/seek?position_ms=${positionMs}&device_id=${deviceId}`
     : `${SPOTIFY_API_BASE}/me/player/seek?position_ms=${positionMs}`;
   
-  const response = await fetch(url, {
+  const response = await spotifyFetch(url, {
     method: 'PUT',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -271,7 +296,7 @@ export async function nextTrack(accessToken: string, deviceId: string | null): P
     ? `${SPOTIFY_API_BASE}/me/player/next?device_id=${deviceId}`
     : `${SPOTIFY_API_BASE}/me/player/next`;
   
-  const response = await fetch(url, {
+  const response = await spotifyFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -288,7 +313,7 @@ export async function previousTrack(accessToken: string, deviceId: string | null
     ? `${SPOTIFY_API_BASE}/me/player/previous?device_id=${deviceId}`
     : `${SPOTIFY_API_BASE}/me/player/previous`;
   
-  const response = await fetch(url, {
+  const response = await spotifyFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -305,7 +330,7 @@ export async function setVolume(accessToken: string, volumePercent: number, devi
     ? `${SPOTIFY_API_BASE}/me/player/volume?volume_percent=${volumePercent}&device_id=${deviceId}`
     : `${SPOTIFY_API_BASE}/me/player/volume?volume_percent=${volumePercent}`;
   
-  const response = await fetch(url, {
+  const response = await spotifyFetch(url, {
     method: 'PUT',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -322,7 +347,7 @@ export async function setShuffle(accessToken: string, state: boolean, deviceId: 
     ? `${SPOTIFY_API_BASE}/me/player/shuffle?state=${state}&device_id=${deviceId}`
     : `${SPOTIFY_API_BASE}/me/player/shuffle?state=${state}`;
   
-  const response = await fetch(url, {
+  const response = await spotifyFetch(url, {
     method: 'PUT',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -339,7 +364,7 @@ export async function setRepeat(accessToken: string, state: 'off' | 'track' | 'c
     ? `${SPOTIFY_API_BASE}/me/player/repeat?state=${state}&device_id=${deviceId}`
     : `${SPOTIFY_API_BASE}/me/player/repeat?state=${state}`;
   
-  const response = await fetch(url, {
+  const response = await spotifyFetch(url, {
     method: 'PUT',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -356,7 +381,7 @@ export async function addToQueue(accessToken: string, uri: string, deviceId: str
     ? `${SPOTIFY_API_BASE}/me/player/queue?uri=${encodeURIComponent(uri)}&device_id=${deviceId}`
     : `${SPOTIFY_API_BASE}/me/player/queue?uri=${encodeURIComponent(uri)}`;
   
-  const response = await fetch(url, {
+  const response = await spotifyFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -369,7 +394,7 @@ export async function addToQueue(accessToken: string, uri: string, deviceId: str
 }
 
 export async function getPlaybackState(accessToken: string): Promise<PlaybackState | null> {
-  const response = await fetch(`${SPOTIFY_API_BASE}/me/player`, {
+  const response = await spotifyFetch(`${SPOTIFY_API_BASE}/me/player`, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
@@ -384,6 +409,20 @@ export async function getPlaybackState(accessToken: string): Promise<PlaybackSta
   }
   
   return response.json();
+}
+
+export async function saveTrack(accessToken: string, trackId: string): Promise<void> {
+  const response = await spotifyFetch(`${SPOTIFY_API_BASE}/me/tracks?ids=${encodeURIComponent(trackId)}`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+  });
+
+  if (!response.ok && response.status !== 200 && response.status !== 201) {
+    throw new Error('Failed to save track');
+  }
 }
 
 export interface SpotifyUser {

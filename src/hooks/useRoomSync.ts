@@ -71,6 +71,13 @@ export function useRoomSync() {
       };
       
       setMembers([hostMember]);
+
+      await supabase
+        .from('room_members')
+        .insert({
+          room_id: room.id,
+          ...hostMember,
+        });
       
       return code;
     } catch (err) {
@@ -116,6 +123,7 @@ export function useRoomSync() {
           .from('rooms')
           .update({ guest_id: user.id })
           .eq('id', room.id)
+          .is('guest_id', null)
           .select()
           .single();
         
@@ -199,6 +207,12 @@ export function useRoomSync() {
           .from('rooms')
           .delete()
           .eq('id', currentRoom.id);
+      } else {
+        await supabase
+          .from('rooms')
+          .update({ guest_id: null })
+          .eq('id', currentRoom.id)
+          .eq('guest_id', userId);
       }
       
       clearRoom();

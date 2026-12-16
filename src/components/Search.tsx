@@ -42,16 +42,20 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
       setSearching(true);
       try {
         const results = await searchTracks(accessToken, debouncedQuery);
-        setSearchResults(results);
+        if (!cancelled) setSearchResults(results);
       } catch (error) {
         console.error('Search error:', error);
-        setSearchResults([]);
+        if (!cancelled) setSearchResults([]);
       } finally {
-        setSearching(false);
+        if (!cancelled) setSearching(false);
       }
     };
     
+    let cancelled = false;
     performSearch();
+    return () => {
+      cancelled = true;
+    };
   }, [debouncedQuery, accessToken, setSearching, setSearchResults]);
   
   // Handle keyboard navigation
@@ -78,13 +82,14 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
           setQuery('');
           setSelectedIndex(-1);
           inputRef.current?.blur();
+          onClose();
           break;
       }
     };
     
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [searchResults, selectedIndex]);
+  }, [searchResults, selectedIndex, onClose]);
   
   // Focus input on mount
   useEffect(() => {
@@ -101,7 +106,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
     }
     
     try {
-      queueTrack({ ...track, addedBy: 'local', addedAt: Date.now() });
+      await queueTrack({ ...track, addedBy: 'local', addedAt: Date.now() });
       
       addToast({
         message: `Added "${track.name}" to queue`,
@@ -133,7 +138,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      onClick={() => setQuery('')}
+      onClick={onClose}
     >
       <motion.div
         initial={{ scale: 0.9, y: 20 }}
@@ -147,7 +152,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
           <motion.button
             whileTap={{ scale: 0.9 }}
             className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
-            onClick={() => setQuery('')}
+            onClick={onClose}
           >
             <X className="w-5 h-5" />
           </motion.button>

@@ -34,7 +34,7 @@ export const useAuthStore = create<AuthState>()(
         set({
           user,
           accessToken: tokens.access_token,
-          refreshToken: tokens.refresh_token,
+          refreshToken: tokens.refresh_token ?? null,
           expiresAt,
           isAuthenticated: true,
           isPremium: user.product === 'premium',
@@ -45,7 +45,7 @@ export const useAuthStore = create<AuthState>()(
         const expiresAt = Date.now() + tokens.expires_in * 1000;
         set({
           accessToken: tokens.access_token,
-          refreshToken: tokens.refresh_token,
+          refreshToken: tokens.refresh_token || get().refreshToken,
           expiresAt,
         });
       },
@@ -64,6 +64,11 @@ export const useAuthStore = create<AuthState>()(
           isAuthenticated: false,
           isPremium: false,
         });
+        if (typeof window !== 'undefined') {
+          void fetch('/api/auth/logout', { method: 'POST' }).catch((error) => {
+            console.error('Logout cookie cleanup failed:', error);
+          });
+        }
       },
       
       isTokenExpired: () => {
