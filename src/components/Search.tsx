@@ -239,7 +239,7 @@ export function SearchPanel({
         initial={{ scale: 0.9, y: 20 }}
         animate={{ scale: 1, y: 0 }}
         exit={{ scale: 0.9, y: 20 }}
-        className={`bg-spotify-gray rounded-2xl w-full ${embedded ? 'h-[calc(100dvh-17rem)] min-h-[18rem] lg:h-[min(20rem,calc(100dvh-25rem))]' : 'max-w-2xl max-h-[calc(100dvh-2rem)] sm:max-h-[80vh]'} flex flex-col border border-white/10 shadow-2xl`}
+        className={`bg-spotify-gray rounded-2xl w-full ${embedded ? 'h-[calc(100dvh-13rem)] min-h-[18rem] lg:h-[min(20rem,calc(100dvh-25rem))]' : 'max-w-2xl max-h-[calc(100dvh-2rem)] sm:max-h-[80vh]'} flex flex-col border border-white/10 shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
