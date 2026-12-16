@@ -9,7 +9,6 @@ import { useRoomStore } from '@/stores/roomStore';
 import { RoomLobby } from '@/components/Room';
 import { Player } from '@/components/Player';
 import { SearchPanel } from '@/components/Search';
-import { useSpotifyPlayer } from '@/hooks/useSpotifyPlayer';
 
 function getCookie(name: string): string | null {
   const value = `; ${document.cookie}`;
@@ -24,8 +23,6 @@ export default function Home() {
   const { toasts } = usePlayerStore();
   const [showSearch, setShowSearch] = useState(false);
   const [hydrated, setHydrated] = useState(false);
-  
-  const { partnerConnected } = useSpotifyPlayer();
   
   // Hydrate auth from cookies on mount
   useEffect(() => {
