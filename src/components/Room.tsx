@@ -30,7 +30,7 @@ const LOGIN_ERRORS: Record<string, string> = {
 };
 
 export function RoomLobby() {
-  const { user, isAuthenticated } = useAuthStore();
+  const { isAuthenticated } = useAuthStore();
   const { currentRoom, isHost, roomCode, members, isCreating, isJoining, error, createRoom, joinRoom, leaveRoom, copyInviteLink, getInviteLink, clearError } = useRoomSync();
   const { resetPlayer } = usePlayerStore();
   
@@ -109,23 +109,6 @@ export function RoomLobby() {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
     >
-      {/* Header */}
-      <header className="px-6 py-4 flex items-center justify-between border-b border-white/10">
-        <h1 className="text-2xl font-bold bg-gradient-to-r from-spotify-green to-green-400 bg-clip-text text-transparent">
-          DuoSync
-        </h1>
-        <div className="flex items-center gap-4">
-          {user?.images?.[0]?.url && (
-            <img
-              src={user.images[0].url}
-              alt={user.display_name || 'User'}
-              className="w-8 h-8 rounded-full"
-            />
-          )}
-          <span className="text-sm text-spotify-lightgray">{user?.display_name || 'User'}</span>
-        </div>
-      </header>
-      
       {/* Main Content */}
       <main className="flex-1 flex items-center justify-center p-8">
         <motion.div
