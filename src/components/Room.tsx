@@ -441,7 +441,7 @@ function RoomView() {
       </header>
       
       {/* Members */}
-      <div className="px-1 sm:px-2 py-4">
+      <div className="hidden px-1 py-4 sm:block sm:px-2">
         <div className="flex items-center justify-center gap-4 flex-wrap">
           {members.map((member, index) => (
             <motion.div
@@ -485,7 +485,7 @@ function RoomView() {
       </div>
       
       {/* Invite Info */}
-      <div className="px-1 sm:px-2 pb-4">
+      <div className="hidden px-1 pb-4 sm:block sm:px-2">
         <motion.div
           className="bg-spotify-gray/50 rounded-xl p-3 sm:p-4 border border-white/10"
         >
