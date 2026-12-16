@@ -11,23 +11,13 @@ import {
   Repeat,
   Volume2,
   VolumeX,
-  Heart,
   Mic,
   ListMusic,
   Search,
   MoreHorizontal,
-  Monitor,
-  Smartphone,
-  Tablet,
-  Speaker,
-  Headphones,
-  Tv,
-  Gamepad2,
-  Cast,
   Music,
 } from 'lucide-react';
 import { useSpotifyPlayer } from '@/hooks/useSpotifyPlayer';
-import { usePlayerStore } from '@/stores/playerStore';
 import { useRoomStore } from '@/stores/roomStore';
 import type { SpotifyTrack } from '@/types';
 
@@ -36,32 +26,6 @@ const formatTime = (ms: number): string => {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-};
-
-const getDeviceIcon = (deviceType: string) => {
-  switch (deviceType?.toLowerCase()) {
-    case 'mobile':
-    case 'smartphone':
-      return <Smartphone className="w-4 h-4" />;
-    case 'tablet':
-      return <Tablet className="w-4 h-4" />;
-    case 'computer':
-    case 'desktop':
-      return <Monitor className="w-4 h-4" />;
-    case 'speaker':
-      return <Speaker className="w-4 h-4" />;
-    case 'headphones':
-      return <Headphones className="w-4 h-4" />;
-    case 'tv':
-      return <Tv className="w-4 h-4" />;
-    case 'cast':
-    case 'cast_video':
-      return <Cast className="w-4 h-4" />;
-    case 'game_console':
-      return <Gamepad2 className="w-4 h-4" />;
-    default:
-      return <Smartphone className="w-4 h-4" />;
-  }
 };
 
 function PartnerBadge({ name, avatar, status, device }: {
@@ -107,8 +71,6 @@ export function Player() {
     volume,
     shuffle,
     repeat,
-    deviceId,
-    deviceName,
     queue,
     partnerConnected,
     partnerName,
@@ -128,14 +90,12 @@ export function Player() {
     removeQueuedTrack,
     reorderQueuedTracks,
     clearQueuedTracks,
-    likeTrack,
     initializePlayer,
   } = useSpotifyPlayer();
   
   const { userId } = useRoomStore();
   const [isVolumeOpen, setIsVolumeOpen] = useState(false);
   const [isQueueOpen, setIsQueueOpen] = useState(false);
-  const [isDeviceMenuOpen, setIsDeviceMenuOpen] = useState(false);
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
   const progressRef = useRef<HTMLDivElement>(null);
   const volumeRef = useRef<HTMLDivElement>(null);
@@ -562,75 +522,8 @@ export function Player() {
           
           {/* Secondary Controls */}
           <div className="flex items-center gap-4 w-full max-w-2xl justify-between">
-            {/* Left side - Devices, Like, Queue */}
+            {/* Queue */}
             <div className="flex items-center gap-2">
-              {/* Device Menu */}
-              <div className="relative">
-                <motion.button
-                  whileTap={{ scale: 0.9 }}
-                  whileHover={{ scale: 1.1 }}
-                  className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10 transition-colors"
-                  onClick={() => setIsDeviceMenuOpen(!isDeviceMenuOpen)}
-                  aria-label="Select device"
-                >
-                  {getDeviceIcon(deviceName || '')}
-                </motion.button>
-                
-                {isDeviceMenuOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
-                    className="absolute bottom-full right-0 mb-2 w-48 bg-spotify-gray rounded-xl shadow-2xl py-2 border border-white/10 z-50"
-                  >
-                    <div className="px-3 py-2 text-xs text-spotify-lightgray/70 border-b border-white/10">
-                      Select a device
-                    </div>
-                    <button
-                      className="w-full px-3 py-2 text-left text-sm text-white hover:bg-white/10 flex items-center gap-3"
-                      onClick={() => {
-                        initializePlayer();
-                        setIsDeviceMenuOpen(false);
-                      }}
-                    >
-                      <Monitor className="w-5 h-5" />
-                      <span>Web Player (This Browser)</span>
-                    </button>
-                    <button
-                      className="w-full px-3 py-2 text-left text-sm text-spotify-lightgray hover:text-white hover:bg-white/10 flex items-center gap-3"
-                      onClick={() => {
-                        window.open('https://open.spotify.com', '_blank', 'noopener,noreferrer');
-                        setIsDeviceMenuOpen(false);
-                      }}
-                    >
-                      <Smartphone className="w-5 h-5" />
-                      <span>Open in Spotify App</span>
-                    </button>
-                  </motion.div>
-                )}
-              </div>
-              
-              {/* Like Button */}
-              <motion.button
-                whileTap={{ scale: 0.9 }}
-                whileHover={{ scale: 1.1 }}
-                className="p-2 rounded-full text-spotify-lightgray/70 hover:text-spotify-green hover:bg-white/10 transition-colors"
-                aria-label="Add to liked songs"
-                onClick={async () => {
-                  try {
-                    await likeTrack();
-                  } catch (error) {
-                    console.error('Like track error:', error);
-                    usePlayerStore.getState().addToast({
-                      message: 'Failed to add track to liked songs',
-                      type: 'error',
-                    });
-                  }
-                }}
-              >
-                <Heart className="w-5 h-5" />
-              </motion.button>
-              
               {/* Queue Button */}
               <motion.button
                 whileTap={{ scale: 0.9 }}
