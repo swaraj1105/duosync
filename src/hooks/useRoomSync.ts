@@ -8,9 +8,12 @@ import { supabase } from '@/lib/supabase';
 import { getTrack } from '@/lib/spotify';
 import type { Room, RoomMember } from '@/types';
 
+const ROOM_MEMBER_STALE_AFTER_MS = 5 * 60 * 1000;
+
 export function useRoomSync() {
   const { user, accessToken } = useAuthStore();
   const { currentRoom, members, isHost, userId, roomCode, setRoom, setMembers, addMember, removeMember, updateMember, setHost, setUserId, setRoomCode, clearRoom } = useRoomStore();
+  const currentRoomId = currentRoom?.id;
   const { setSynced, setCurrentTrack, setPlaybackState } = usePlayerStore();
   const [isCreating, setIsCreating] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
@@ -112,14 +115,42 @@ export function useRoomSync() {
         throw new Error('Room not found');
       }
       
-      // Check if room is full (max 2 people)
-      if (room.guest_id && room.guest_id !== user.id) {
-        throw new Error('Room is full');
-      }
-      
-      // Update room with guest ID if not set
       let updatedRoom = room;
-      if (!room.guest_id) {
+      if (user.id !== room.host_id && room.guest_id && room.guest_id !== user.id) {
+        const { data: previousGuest, error: previousGuestError } = await supabase
+          .from('room_members')
+          .select('last_seen')
+          .eq('room_id', room.id)
+          .eq('user_id', room.guest_id)
+          .maybeSingle();
+        if (previousGuestError) throw previousGuestError;
+
+        const lastSeenAt = previousGuest?.last_seen ? Date.parse(previousGuest.last_seen) : Number.NaN;
+        const guestIsStale = Number.isFinite(lastSeenAt)
+          && Date.now() - lastSeenAt > ROOM_MEMBER_STALE_AFTER_MS;
+        if (!guestIsStale) throw new Error('Room is full');
+
+        const previousGuestId = room.guest_id;
+        const { data, error: claimError } = await supabase
+          .from('rooms')
+          .update({ guest_id: user.id })
+          .eq('id', room.id)
+          .eq('guest_id', previousGuestId)
+          .select()
+          .maybeSingle();
+        if (claimError) throw claimError;
+        if (!data) throw new Error('Room is full');
+        updatedRoom = data;
+
+        const { error: memberCleanupError } = await supabase
+          .from('room_members')
+          .delete()
+          .eq('room_id', room.id)
+          .eq('user_id', previousGuestId);
+        if (memberCleanupError) {
+          console.error('Stale room member cleanup failed:', memberCleanupError);
+        }
+      } else if (user.id !== room.host_id && !room.guest_id) {
         const { data, error: updateError } = await supabase
           .from('rooms')
           .update({ guest_id: user.id })
@@ -267,24 +298,26 @@ export function useRoomSync() {
   
   // Update member status
   const updateMemberStatus = useCallback(async (status: RoomMember['status'], deviceName?: string) => {
-    if (!currentRoom || !userId) return;
+    if (!currentRoomId || !userId) return;
     
     try {
-      await supabase
+      const lastSeen = new Date().toISOString();
+      const { error: updateError } = await supabase
         .from('room_members')
         .update({ 
           status, 
           device_name: deviceName,
-          last_seen: new Date().toISOString(),
+          last_seen: lastSeen,
         })
-        .eq('room_id', currentRoom.id)
+        .eq('room_id', currentRoomId)
         .eq('user_id', userId);
+      if (updateError) throw updateError;
       
-      updateMember(userId, { status, device_name: deviceName, last_seen: new Date().toISOString() });
+      updateMember(userId, { status, device_name: deviceName, last_seen: lastSeen });
     } catch (err) {
       console.error('Update member status error:', err);
     }
-  }, [currentRoom, userId, updateMember]);
+  }, [currentRoomId, userId, updateMember]);
   
   // Get invite link
   const getInviteLink = useCallback((): string | null => {

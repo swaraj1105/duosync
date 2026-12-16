@@ -299,10 +299,21 @@ export function RoomLobby() {
 }
 
 function RoomView() {
-  const { currentRoom, roomCode, members, isHost, leaveRoom, copyInviteLink, getInviteLink } = useRoomSync();
+  const { currentRoom, roomCode, members, isHost, userId, leaveRoom, copyInviteLink, getInviteLink, updateMemberStatus } = useRoomSync();
   const { resetPlayer } = usePlayerStore();
   const [showInviteLink, setShowInviteLink] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!currentRoom?.id || !userId) return;
+
+    const heartbeat = () => {
+      void updateMemberStatus('synced', 'Web Player');
+    };
+    heartbeat();
+    const interval = window.setInterval(heartbeat, 30000);
+    return () => window.clearInterval(interval);
+  }, [currentRoom?.id, userId, updateMemberStatus]);
   
   const handleLeave = async () => {
     await leaveRoom();
