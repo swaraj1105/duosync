@@ -2,18 +2,26 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, X, Plus, Play, Loader2, Music, Clock, ListMusic } from 'lucide-react';
+import { Search, X, Plus, Play, Check, Music, Clock, ListMusic } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import { searchTracks } from '@/lib/spotify';
+import { getSpotifyPlaybackErrorMessage, searchTracks } from '@/lib/spotify';
 import { PlaylistBrowser } from '@/components/PlaylistBrowser';
 import type { SpotifyPlaylist, SpotifyTrack } from '@/types';
 
 interface SearchPanelProps {
-  onClose: () => void;
+  onClose?: () => void;
+  embedded?: boolean;
+  active?: boolean;
+  focusOnActive?: boolean;
 }
 
-export function SearchPanel({ onClose }: SearchPanelProps) {
+export function SearchPanel({
+  onClose,
+  embedded = false,
+  active = true,
+  focusOnActive = !embedded,
+}: SearchPanelProps) {
   const { accessToken } = useAuthStore();
   const {
     isSearching,
@@ -31,9 +39,17 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [addedTrackId, setAddedTrackId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
+  const addedFeedbackTimeoutRef = useRef<number | null>(null);
   const playTrackHandlerRef = useRef<(track: SpotifyTrack) => Promise<void>>(async () => {});
+
+  useEffect(() => () => {
+    if (addedFeedbackTimeoutRef.current !== null) {
+      window.clearTimeout(addedFeedbackTimeoutRef.current);
+    }
+  }, []);
   
   // Debounce search query
   useEffect(() => {
@@ -45,7 +61,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
   
   // Perform search
   useEffect(() => {
-    if (activeTab !== 'search') {
+    if (!active || activeTab !== 'search') {
       setSearching(false);
       return;
     }
@@ -86,7 +102,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, debouncedQuery, accessToken, setSearching, setSearchResults]);
+  }, [active, activeTab, debouncedQuery, accessToken, setSearching, setSearchResults]);
   
   // Handle keyboard navigation
   useEffect(() => {
@@ -112,7 +128,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
           setQuery('');
           setSelectedIndex(-1);
           inputRef.current?.blur();
-          onClose();
+          onClose?.();
           break;
       }
     };
@@ -123,12 +139,17 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
   
   // Focus input on mount
   useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
+    if (active && focusOnActive) inputRef.current?.focus();
+  }, [active, focusOnActive]);
   
-  const handleAddTrack = async (track: SpotifyTrack, closeAfterAdd = true) => {
+  const handleAddTrack = async (track: SpotifyTrack, closeAfterAdd = !embedded) => {
     try {
       await queueTrack({ ...track, addedBy: 'local', addedAt: Date.now() });
+      setAddedTrackId(track.id);
+      if (addedFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(addedFeedbackTimeoutRef.current);
+      }
+      addedFeedbackTimeoutRef.current = window.setTimeout(() => setAddedTrackId(null), 1600);
       
       addToast({
         message: `Added "${track.name}" to queue`,
@@ -138,7 +159,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
       if (closeAfterAdd) {
         setQuery('');
         setSelectedIndex(-1);
-        onClose();
+        onClose?.();
       }
     } catch (error) {
       console.error('Add track error:', error);
@@ -163,11 +184,11 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
       addToast({ message: `Playing "${track.name}"`, type: 'success' });
       setQuery('');
       setSelectedIndex(-1);
-      onClose();
+      onClose?.();
     } catch (error) {
       console.error('Play track error:', error);
       addToast({
-        message: error instanceof Error ? error.message : 'Failed to play this track',
+        message: getSpotifyPlaybackErrorMessage(error),
         type: 'error',
       });
     }
@@ -189,11 +210,11 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
       addToast({ message: `Playing "${playlist.name}" for the room`, type: 'success' });
       setQuery('');
       setSelectedIndex(-1);
-      onClose();
+      onClose?.();
     } catch (error) {
       console.error('Play playlist error:', error);
       addToast({
-        message: error instanceof Error ? error.message : 'Failed to play this playlist',
+        message: getSpotifyPlaybackErrorMessage(error),
         type: 'error',
       });
     }
@@ -208,35 +229,38 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
   
   return (
     <motion.div
-      className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+      className={embedded ? 'w-full min-w-0' : 'fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50'}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      onClick={onClose}
+      onClick={embedded ? undefined : onClose}
     >
       <motion.div
         initial={{ scale: 0.9, y: 20 }}
         animate={{ scale: 1, y: 0 }}
         exit={{ scale: 0.9, y: 20 }}
-        className="bg-spotify-gray rounded-2xl w-full max-w-2xl max-h-[calc(100dvh-2rem)] sm:max-h-[80vh] flex flex-col border border-white/10 shadow-2xl"
+        className={`bg-spotify-gray rounded-2xl w-full ${embedded ? 'h-[calc(100dvh-17rem)] min-h-[18rem] lg:h-[min(20rem,calc(100dvh-25rem))]' : 'max-w-2xl max-h-[calc(100dvh-2rem)] sm:max-h-[80vh]'} flex flex-col border border-white/10 shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center gap-3 p-4 border-b border-white/10">
-          <motion.button
-            whileTap={{ scale: 0.9 }}
-            className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
-            onClick={onClose}
-            aria-label="Close search"
-          >
-            <X className="w-5 h-5" />
-          </motion.button>
+          {!embedded && onClose && (
+            <motion.button
+              whileTap={{ scale: 0.9 }}
+              className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+              onClick={onClose}
+              aria-label="Close search"
+            >
+              <X className="w-5 h-5" />
+            </motion.button>
+          )}
           
           {activeTab === 'search' ? (
             <div className="relative flex-1 min-w-0">
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-spotify-lightgray/50" />
               <input
                 ref={inputRef}
+                id={embedded ? 'spotify-search-input' : undefined}
                 type="text"
                 value={query}
                 onChange={(e) => {
@@ -304,14 +328,20 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
           {activeTab === 'search' ? (
             <>
           {isSearching && (
-            <motion.div
-              className="flex items-center justify-center py-12"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-            >
-              <Loader2 className="w-8 h-8 animate-spin text-spotify-green" />
-              <span className="ml-3 text-spotify-lightgray">Searching...</span>
-            </motion.div>
+          <div className="space-y-2 py-2" role="status" aria-label="Searching Spotify">
+            {Array.from({ length: 5 }, (_, index) => (
+              <div key={index} className="flex items-center gap-3 p-2 sm:p-3 rounded-xl animate-pulse">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded bg-white/10" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-3 w-2/3 rounded bg-white/10" />
+                  <div className="h-2.5 w-1/2 rounded bg-white/5" />
+                </div>
+                <div className="w-10 h-10 rounded-full bg-white/5" />
+                <div className="w-10 h-10 rounded-full bg-white/5" />
+              </div>
+            ))}
+            <span className="sr-only">Searching Spotify…</span>
+          </div>
           )}
           
           {!isSearching && !query && (
@@ -348,7 +378,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
           )}
           
           <AnimatePresence>
-            {searchResults.map((track, index) => (
+            {!isSearching && searchResults.map((track, index) => (
               <motion.div
                 key={track.id}
                 initial={{ opacity: 0, x: -20 }}
@@ -381,26 +411,36 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
                 <motion.button
                   whileTap={{ scale: 0.9 }}
                   whileHover={{ scale: 1.1 }}
-                  className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray/50 hover:text-spotify-green hover:bg-white/10 transition-colors"
+                  className={`min-h-11 shrink-0 flex items-center justify-center gap-1.5 px-2 sm:px-3 rounded-full transition-colors ${
+                    addedTrackId === track.id
+                      ? 'text-spotify-green bg-spotify-green/10'
+                      : 'text-spotify-lightgray/70 hover:text-spotify-green hover:bg-white/10'
+                  }`}
                   aria-label={`Add ${track.name} to queue`}
+                  title={addedTrackId === track.id ? 'Added to queue' : 'Add to queue'}
                   onClick={(e) => {
                     e.stopPropagation();
                     handleAddTrack(track);
                   }}
                 >
-                  <Plus className="w-5 h-5" />
+                  {addedTrackId === track.id ? <Check className="w-4 h-4" /> : <Plus className="w-5 h-5" />}
+                  <span className="text-[10px] sm:text-xs font-medium">
+                    {addedTrackId === track.id ? 'Added ✓' : 'Queue'}
+                  </span>
                 </motion.button>
                 <motion.button
                   whileTap={{ scale: 0.9 }}
                   whileHover={{ scale: 1.1 }}
-                  className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-green hover:bg-white/10 transition-colors"
+                  className="min-h-11 shrink-0 flex items-center justify-center gap-1.5 px-2 sm:px-3 rounded-full text-spotify-green hover:bg-white/10 transition-colors"
                   aria-label={`Play ${track.name} now`}
+                  title="Play now"
                   onClick={(e) => {
                     e.stopPropagation();
                     handlePlayNow(track);
                   }}
                 >
                   <Play className="w-5 h-5 fill-current" />
+                  <span className="text-[10px] sm:text-xs font-medium">Play</span>
                 </motion.button>
               </motion.div>
             ))}
@@ -409,7 +449,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
           ) : (
             <PlaylistBrowser
               accessToken={accessToken}
-              active={activeTab === 'playlists'}
+              active={active && activeTab === 'playlists'}
               onPlayTrack={handlePlayNow}
               onAddTrack={(track) => handleAddTrack(track, false)}
               onPlayPlaylist={handlePlayPlaylist}

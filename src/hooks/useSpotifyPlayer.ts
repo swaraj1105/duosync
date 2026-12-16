@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useRoomStore } from '@/stores/roomStore';
@@ -21,8 +21,9 @@ import {
   getPlaybackState,
   saveTrack,
   refreshBrowserAccessToken,
+  getSpotifyPlaybackErrorMessage,
 } from '@/lib/spotify';
-import type { SyncEvent, SpotifyTrack, RoomMember } from '@/types';
+import type { SyncEvent, SpotifyTrack, RoomMember, RoomReactionEmoji } from '@/types';
 
 declare global {
   interface Window {
@@ -35,9 +36,14 @@ const SPOTIFY_SDK_URL = 'https://sdk.scdn.co/spotify-player.js';
 const SYNC_THRESHOLD_MS = 1200;
 const SEEK_DEBOUNCE_MS = 300;
 let spotifySdkPromise: Promise<void> | null = null;
+const ROOM_REACTION_EMOJIS: readonly RoomReactionEmoji[] = ['❤️', '🔥', '😭', '✨'];
+
+function isRoomReactionEmoji(value: unknown): value is RoomReactionEmoji {
+  return typeof value === 'string' && ROOM_REACTION_EMOJIS.some((emoji) => emoji === value);
+}
 
 export function useSpotifyPlayer() {
-  const { accessToken, isTokenExpired, refreshToken } = useAuthStore();
+  const { user, accessToken, isTokenExpired, refreshToken } = useAuthStore();
   const {
     currentTrack,
     isPlaying,
@@ -64,6 +70,7 @@ export function useSpotifyPlayer() {
     incrementQueueVersion,
     setSynced,
     setPartnerInfo,
+    addRoomReaction,
     setAmbientColor,
     setQueueTrackHandler,
     setPlayTrackHandler,
@@ -75,6 +82,8 @@ export function useSpotifyPlayer() {
   
   const playerRef = useRef<any>(null);
   const initializingRef = useRef(false);
+  const [audioActivationRequired, setAudioActivationRequired] = useState(false);
+  const lastPlaybackErrorRef = useRef<{ message: string; at: number } | null>(null);
   // Newest values for code that lives as long as the Spotify player does. If the player
   // were rebuilt whenever these change (volume slider, hourly token refresh), the old
   // player would stay connected and show up as another "DuoSync Web Player" device.
@@ -96,6 +105,17 @@ export function useSpotifyPlayer() {
   const playlistControllerIdRef = useRef<string | null>(null);
   const sdkAuthErrorNotifiedRef = useRef(false);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+
+  const reportPlaybackError = useCallback((error: unknown) => {
+    const message = getSpotifyPlaybackErrorMessage(error);
+    const previousError = lastPlaybackErrorRef.current;
+    const now = Date.now();
+    if (previousError?.message === message && now - previousError.at < 4000) return;
+
+    lastPlaybackErrorRef.current = { message, at: now };
+    if (message.includes('browser needs a tap')) setAudioActivationRequired(true);
+    usePlayerStore.getState().addToast({ message, type: 'error' });
+  }, []);
   
   // Generate unique event ID
   const generateEventId = useCallback(() => {
@@ -146,7 +166,7 @@ export function useSpotifyPlayer() {
     
     // Do not target Spotify's default device before this browser's SDK device is active.
     // Guests request the latest state again after their device is ready.
-    if (event.type !== 'request_sync' && !deviceIdRef.current) return;
+    if (event.type !== 'request_sync' && event.type !== 'reaction' && !deviceIdRef.current) return;
 
     const latency = Date.now() - event.updatedAt;
     const shouldHardSeek = latency > SYNC_THRESHOLD_MS;
@@ -292,9 +312,23 @@ export function useSpotifyPlayer() {
         case 'queue_clear':
           usePlayerStore.getState().clearQueue();
           break;
+
+        case 'reaction':
+          if (isRoomReactionEmoji(event.payload?.emoji)) {
+            addRoomReaction({
+              id: typeof event.payload.id === 'string' ? event.payload.id : event.eventId,
+              emoji: event.payload.emoji,
+              senderId: event.senderId,
+              senderName: typeof event.payload.senderName === 'string'
+                ? event.payload.senderName
+                : 'Partner',
+            });
+          }
+          break;
       }
     } catch (error) {
       console.error('Error handling sync event:', error);
+      reportPlaybackError(error);
     }
   }, [
     userId,
@@ -321,6 +355,8 @@ export function useSpotifyPlayer() {
     addToQueueStore,
     removeFromQueueStore,
     reorderQueue,
+    addRoomReaction,
+    reportPlaybackError,
   ]);
   
   // Initialize Spotify Web Playback SDK
@@ -365,25 +401,29 @@ export function useSpotifyPlayer() {
     // Error handling
     player.addListener('initialization_error', ({ message }: { message: string }) => {
       console.error('Spotify Player initialization error:', message);
+      reportPlaybackError(message);
     });
     
     player.addListener('authentication_error', ({ message }: { message: string }) => {
       console.error('Spotify Player authentication error:', message);
       if (!sdkAuthErrorNotifiedRef.current) {
         sdkAuthErrorNotifiedRef.current = true;
-        usePlayerStore.getState().addToast({
-          message: 'Spotify rejected the playback session. Reconnect Spotify and approve Web Playback access.',
-          type: 'error',
-        });
+        reportPlaybackError(message);
       }
     });
     
     player.addListener('account_error', ({ message }: { message: string }) => {
       console.error('Spotify Player account error:', message);
+      reportPlaybackError(message);
     });
     
     player.addListener('playback_error', ({ message }: { message: string }) => {
       console.error('Spotify Player playback error:', message);
+      reportPlaybackError(message);
+    });
+
+    player.addListener('autoplay_failed', () => {
+      setAudioActivationRequired(true);
     });
     
     // Ready - player is loaded and ready to play
@@ -398,10 +438,7 @@ export function useSpotifyPlayer() {
         await transferPlayback(accessTokenRef.current!, device_id);
       } catch (error) {
         console.error('Error transferring playback:', error);
-        usePlayerStore.getState().addToast({
-          message: error instanceof Error ? error.message : 'Could not activate the Spotify player.',
-          type: 'error',
-        });
+        reportPlaybackError(error);
         return;
       }
 
@@ -453,6 +490,7 @@ export function useSpotifyPlayer() {
       const { position, duration, track_window: { current_track } } = state;
       
       setPlaybackState({ is_playing: !state.paused });
+      if (!state.paused) setAudioActivationRequired(false);
       
       if (current_track) {
         const track = {
@@ -522,6 +560,7 @@ export function useSpotifyPlayer() {
     setCurrentTrack,
     setDuration,
     setProgress,
+    reportPlaybackError,
   ]);
   
   // Load Spotify SDK script
@@ -869,10 +908,11 @@ export function useSpotifyPlayer() {
     } catch (error) {
       console.error('Play error:', error);
       setPlaybackState({ is_playing: false });
+      if (!throwOnError) reportPlaybackError(error);
       if (throwOnError) throw error;
       return false;
     }
-  }, [accessToken, deviceId, progressMs, currentTrack, setPlaybackState, broadcastEvent]);
+  }, [accessToken, deviceId, progressMs, currentTrack, setPlaybackState, broadcastEvent, reportPlaybackError]);
 
   const playTrackNow = useCallback((trackUri: string) => play(trackUri, 0, true), [play]);
 
@@ -923,8 +963,9 @@ export function useSpotifyPlayer() {
     } catch (error) {
       console.error('Pause error:', error);
       setPlaybackState({ is_playing: true });
+      reportPlaybackError(error);
     }
-  }, [accessToken, deviceId, setPlaybackState, broadcastEvent]);
+  }, [accessToken, deviceId, setPlaybackState, broadcastEvent, reportPlaybackError]);
   
   const seek = useCallback(async (positionMs: number) => {
     if (!accessToken || !deviceId) return;
@@ -949,10 +990,11 @@ export function useSpotifyPlayer() {
         broadcastEvent('seek', { positionMs: seekPosition });
       } catch (error) {
         console.error('Seek error:', error);
+        reportPlaybackError(error);
       }
       pendingSeekRef.current = null;
     }, SEEK_DEBOUNCE_MS);
-  }, [accessToken, deviceId, setProgress, broadcastEvent]);
+  }, [accessToken, deviceId, setProgress, broadcastEvent, reportPlaybackError]);
   
   const next = useCallback(async () => {
     if (!accessToken || !deviceId) return;
@@ -966,8 +1008,9 @@ export function useSpotifyPlayer() {
       broadcastEvent('next', {});
     } catch (error) {
       console.error('Next track error:', error);
+      reportPlaybackError(error);
     }
-  }, [accessToken, deviceId, userId, broadcastEvent]);
+  }, [accessToken, deviceId, userId, broadcastEvent, reportPlaybackError]);
   
   const previous = useCallback(async () => {
     if (!accessToken || !deviceId) return;
@@ -981,8 +1024,9 @@ export function useSpotifyPlayer() {
       broadcastEvent('previous', {});
     } catch (error) {
       console.error('Previous track error:', error);
+      reportPlaybackError(error);
     }
-  }, [accessToken, deviceId, userId, broadcastEvent]);
+  }, [accessToken, deviceId, userId, broadcastEvent, reportPlaybackError]);
   
   const changeVolume = useCallback((newVolume: number) => {
     if (!accessToken || !deviceId) return;
@@ -1003,9 +1047,10 @@ export function useSpotifyPlayer() {
         await broadcastEventRef.current?.('volume', { volume: safeVolume });
       } catch (error) {
         console.error('Volume error:', error);
+        reportPlaybackError(error);
       }
     }, 180);
-  }, [accessToken, deviceId, setVolumeStore]);
+  }, [accessToken, deviceId, setVolumeStore, reportPlaybackError]);
   
   const toggleShuffle = useCallback(async () => {
     if (!accessToken || !deviceId) return;
@@ -1019,8 +1064,9 @@ export function useSpotifyPlayer() {
     } catch (error) {
       console.error('Shuffle error:', error);
       setShuffleStore(shuffle);
+      reportPlaybackError(error);
     }
-  }, [accessToken, deviceId, shuffle, setShuffleStore, broadcastEvent]);
+  }, [accessToken, deviceId, shuffle, setShuffleStore, broadcastEvent, reportPlaybackError]);
   
   const toggleRepeat = useCallback(async () => {
     if (!accessToken || !deviceId) return;
@@ -1037,8 +1083,9 @@ export function useSpotifyPlayer() {
     } catch (error) {
       console.error('Repeat error:', error);
       setRepeatStore(repeat);
+      reportPlaybackError(error);
     }
-  }, [accessToken, deviceId, repeat, setRepeatStore, broadcastEvent]);
+  }, [accessToken, deviceId, repeat, setRepeatStore, broadcastEvent, reportPlaybackError]);
   
   const queueTrack = useCallback(async (track: SpotifyTrack) => {
     if (!accessToken || !deviceId) {
@@ -1091,6 +1138,37 @@ export function useSpotifyPlayer() {
     await saveTrack(accessToken, currentTrack.id);
   }, [accessToken, currentTrack]);
 
+  const activateAudio = useCallback(async (): Promise<boolean> => {
+    const activateElement = playerRef.current?.activateElement;
+    if (!activateElement) return false;
+
+    try {
+      await activateElement.call(playerRef.current);
+      setAudioActivationRequired(false);
+      return true;
+    } catch (error) {
+      console.error('Audio activation failed:', error);
+      reportPlaybackError(error);
+      return false;
+    }
+  }, [reportPlaybackError]);
+
+  const sendReaction = useCallback(async (emoji: RoomReactionEmoji): Promise<boolean> => {
+    if (!currentRoom || !userId || !channelRef.current) return false;
+
+    const reactionId = generateEventId();
+    const senderName = user?.display_name || 'You';
+    addRoomReaction({ id: reactionId, emoji, senderId: userId, senderName });
+
+    try {
+      await broadcastEvent('reaction', { id: reactionId, emoji, senderName });
+      return true;
+    } catch (error) {
+      console.error('Room reaction broadcast failed:', error);
+      return false;
+    }
+  }, [currentRoom, userId, user?.display_name, addRoomReaction, generateEventId, broadcastEvent]);
+
   useEffect(() => {
     setQueueTrackHandler(queueTrack);
     return () => setQueueTrackHandler(null);
@@ -1135,6 +1213,8 @@ export function useSpotifyPlayer() {
     partnerStatus: usePlayerStore.getState().partnerStatus,
     partnerDevice: usePlayerStore.getState().partnerDevice,
     ambientColor: usePlayerStore.getState().ambientColor,
+    roomReactions: usePlayerStore.getState().roomReactions,
+    audioActivationRequired,
     
     // Actions
     play,
@@ -1150,6 +1230,8 @@ export function useSpotifyPlayer() {
     reorderQueuedTracks,
     clearQueuedTracks,
     likeTrack,
+    activateAudio,
+    sendReaction,
     initializePlayer,
   };
 }

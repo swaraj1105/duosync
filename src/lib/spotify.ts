@@ -25,6 +25,29 @@ async function spotifyError(response: Response, action: string): Promise<Error> 
   );
 }
 
+export function getSpotifyPlaybackErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const normalized = message.toLowerCase();
+
+  if (/premium|not eligible|403/.test(normalized)) {
+    return 'Spotify Premium is required for playback in DuoSync. Connect a Premium account to continue.';
+  }
+  if (/no active device|device not found|404/.test(normalized)) {
+    return 'Spotify has no active device. Keep DuoSync open and reconnect the player.';
+  }
+  if (/notallowed|autoplay|user gesture|user interaction/.test(normalized)) {
+    return 'Your browser needs a tap before it can play audio. Tap “Enable Audio” to continue.';
+  }
+  if (/player is not ready|player is still connecting|connect a spotify player/.test(normalized)) {
+    return 'The Spotify player is still connecting. Keep this room open and try again shortly.';
+  }
+  if (/401|unauthorized|token.*expired|expired.*token/.test(normalized)) {
+    return 'Your Spotify session expired. Reconnect Spotify and try again.';
+  }
+
+  return 'Spotify could not complete playback. Check your connection and try again.';
+}
+
 export async function refreshBrowserAccessToken(): Promise<string> {
   if (typeof document === 'undefined') {
     throw new Error('Spotify browser token refresh is unavailable.');

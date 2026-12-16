@@ -117,10 +117,20 @@ export interface SyncEvent {
     | 'repeat'
     | 'track_change'
     | 'request_sync'
-    | 'sync_state';
+    | 'sync_state'
+    | 'reaction';
   payload: any;
   timestamp: number;
   updatedAt: number;
+}
+
+export type RoomReactionEmoji = '❤️' | '🔥' | '😭' | '✨';
+
+export interface RoomReaction {
+  id: string;
+  emoji: RoomReactionEmoji;
+  senderId: string;
+  senderName: string;
 }
 
 export interface QueuedTrack extends SpotifyTrack {

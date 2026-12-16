@@ -323,9 +323,14 @@ export function RoomLobby() {
 
 function RoomView() {
   const { currentRoom, roomCode, members, isHost, userId, leaveRoom, copyInviteLink, getInviteLink, updateMemberStatus } = useRoomSync();
-  const { resetPlayer } = usePlayerStore();
+  const { resetPlayer, addToast, partnerConnected } = usePlayerStore();
   const [showInviteLink, setShowInviteLink] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (!currentRoom?.id || !userId) return;
@@ -345,37 +350,89 @@ function RoomView() {
   
   const handleCopyInvite = async () => {
     const success = await copyInviteLink();
-    if (success) setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (!success) {
+      addToast({ message: 'Could not copy the invite link. Please copy the room code instead.', type: 'error' });
+      return;
+    }
+
+    setCopied(true);
+    addToast({ message: 'Invite link copied!', type: 'success' });
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleShareInvite = async () => {
+    const link = getInviteLink();
+    if (!link) return;
+
+    if (typeof navigator.share !== 'function') {
+      await handleCopyInvite();
+      return;
+    }
+
+    try {
+      await navigator.share({ title: 'Join my DuoSync listening room', url: link });
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      console.error('Share invite error:', error);
+      addToast({ message: 'Could not share the invite link. Try copying it instead.', type: 'error' });
+    }
   };
   
   return (
     <motion.div
-      className="min-h-screen bg-spotify-dark flex flex-col"
+      className="w-full bg-spotify-dark"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
     >
       {/* Header */}
-      <header className="px-6 py-4 flex items-center justify-between border-b border-white/10">
+      <header className="px-1 sm:px-2 py-3 sm:py-4 flex items-center gap-3 sm:gap-5 border-b border-white/10">
         <motion.button
           whileTap={{ scale: 0.95 }}
-          className="w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+          className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
           onClick={handleLeave}
           aria-label="Leave room"
         >
           <ArrowLeft className="w-5 h-5" />
         </motion.button>
         
-        <div className="flex-1 text-center">
-          <h1 className="text-xl font-bold text-white">Room {roomCode}</h1>
-          <p className="text-sm text-spotify-lightgray/60">
-            {isHost ? 'You are the host' : 'Joined as a guest'} · {members.length}/5 participants
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <h1 className="text-lg sm:text-xl font-bold text-white truncate">Room {roomCode}</h1>
+            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 text-xs text-spotify-lightgray">
+              <span className="w-1.5 h-1.5 rounded-full bg-spotify-green" />
+              {members.length}/5 here
+            </span>
+          </div>
+          <p className="text-xs sm:text-sm text-spotify-lightgray/60 truncate">
+            {isHost ? 'You are the host' : 'Joined as a guest'}
           </p>
+        </div>
+
+        <div className="flex items-center -space-x-2 shrink-0" aria-label="Room members currently online">
+          {members.slice(0, 5).map((member) => (
+            <div key={member.user_id} className="relative" title={`${member.display_name} is online`}>
+              {member.avatar_url ? (
+                <img
+                  src={member.avatar_url}
+                  alt={member.display_name}
+                  className="w-8 h-8 rounded-full border-2 border-spotify-dark object-cover"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-full border-2 border-spotify-dark bg-spotify-gray flex items-center justify-center text-xs text-white">
+                  {member.display_name.slice(0, 1).toUpperCase()}
+                </div>
+              )}
+              <span className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-spotify-dark ${
+                member.user_id === userId || partnerConnected ? 'bg-spotify-green' : 'bg-gray-500'
+              }`} />
+            </div>
+          ))}
         </div>
         
         <motion.button
           whileTap={{ scale: 0.95 }}
-          className="w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
+          className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
           onClick={() => setShowInviteLink(true)}
           aria-label="Invite friends"
         >
@@ -384,7 +441,7 @@ function RoomView() {
       </header>
       
       {/* Members */}
-      <div className="px-6 py-4">
+      <div className="px-1 sm:px-2 py-4">
         <div className="flex items-center justify-center gap-4 flex-wrap">
           {members.map((member, index) => (
             <motion.div
@@ -412,10 +469,7 @@ function RoomView() {
                   </div>
                 )}
                 <div className={`absolute bottom-0 right-0 w-4 h-4 rounded-full border-2 border-spotify-dark ${
-                  member.status === 'synced' ? 'bg-spotify-green' :
-                  member.status === 'searching' ? 'bg-yellow-500' :
-                  member.status === 'buffering' ? 'bg-blue-500' :
-                  'bg-gray-500'
+                  member.user_id === userId || partnerConnected ? 'bg-spotify-green' : 'bg-gray-500'
                 }`} />
                 {member.is_host && (
                   <div className="absolute top-0 right-0 w-5 h-5 bg-spotify-green rounded-full flex items-center justify-center">
@@ -431,9 +485,9 @@ function RoomView() {
       </div>
       
       {/* Invite Info */}
-      <div className="px-6 pb-4">
+      <div className="px-1 sm:px-2 pb-4">
         <motion.div
-          className="bg-spotify-gray/50 rounded-xl p-4 border border-white/10"
+          className="bg-spotify-gray/50 rounded-xl p-3 sm:p-4 border border-white/10"
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -448,7 +502,9 @@ function RoomView() {
             <div className="flex items-center gap-2">
               <motion.button
                 whileTap={{ scale: 0.95 }}
-                className="w-11 h-11 flex items-center justify-center text-sm font-medium text-spotify-lightgray hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+                className={`min-h-11 flex items-center justify-center gap-2 px-3 text-sm font-medium rounded-lg transition-colors ${
+                  copied ? 'bg-spotify-green/15 text-spotify-green' : 'text-spotify-lightgray hover:text-white hover:bg-white/10'
+                }`}
                 onClick={handleCopyInvite}
                 aria-label={copied ? 'Invite link copied' : 'Copy invite link'}
               >
@@ -457,14 +513,20 @@ function RoomView() {
                 ) : (
                   <Copy className="w-4 h-4" />
                 )}
+                <span className="text-xs">{copied ? 'Copied!' : 'Copy link'}</span>
+              </motion.button>
+              <motion.button
+                whileTap={{ scale: 0.95 }}
+                className="sm:hidden w-11 h-11 flex items-center justify-center rounded-lg text-spotify-lightgray hover:text-white hover:bg-white/10"
+                onClick={handleShareInvite}
+                aria-label="Share invite link"
+              >
+                <Share2 className="w-4 h-4" />
               </motion.button>
             </div>
           </div>
         </motion.div>
       </div>
-      
-      {/* Player will be rendered here by parent */}
-      <div className="flex-1" id="player-container" />
       
       {/* Invite Link Modal */}
       <AnimatePresence>
@@ -506,14 +568,23 @@ function RoomView() {
                   />
                   <motion.button
                     whileTap={{ scale: 0.95 }}
-                    className="px-4 py-3 bg-spotify-green text-black font-semibold rounded-xl"
+                    className="min-w-12 px-4 py-3 bg-spotify-green text-black font-semibold rounded-xl"
                     onClick={handleCopyInvite}
                     aria-label={copied ? 'Invite link copied' : 'Copy invite link'}
                   >
-                    {copied ? <Check className="w-5 h-5" /> : <Copy className="w-5 h-5" />}
+                    {copied ? 'Copied!' : <Copy className="w-5 h-5" />}
                   </motion.button>
                 </div>
               </div>
+
+              <button
+                type="button"
+                className="sm:hidden w-full min-h-11 mb-4 flex items-center justify-center gap-2 rounded-xl bg-white/10 text-white"
+                onClick={handleShareInvite}
+              >
+                <Share2 className="w-4 h-4" />
+                Share invite
+              </button>
               
               <p className="text-xs text-spotify-lightgray/60 text-center">
                 Room code: <span className="font-mono text-white">{roomCode}</span>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Play,
@@ -11,54 +12,126 @@ import {
   Repeat,
   Volume2,
   VolumeX,
-  Mic,
   ListMusic,
   Search,
-  MoreHorizontal,
+  Trash2,
   Music,
+  Radio,
 } from 'lucide-react';
 import { useSpotifyPlayer } from '@/hooks/useSpotifyPlayer';
+import { getSpotifyPlaybackErrorMessage } from '@/lib/spotify';
 import { useRoomStore } from '@/stores/roomStore';
-import type { SpotifyTrack } from '@/types';
+import { usePlayerStore } from '@/stores/playerStore';
+import { SearchPanel } from '@/components/Search';
+import type { QueuedTrack, RoomMember } from '@/types';
+
+type PlayerTab = 'player' | 'search' | 'queue';
 
 const formatTime = (ms: number): string => {
   const totalSeconds = Math.floor(ms / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+  return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 };
 
-function PartnerBadge({ name, avatar, status, device }: {
-  name: string | null;
-  avatar: string | null;
-  status: 'synced' | 'searching' | 'buffering' | 'disconnected';
-  device: string | null;
+function SharedQueuePanel({
+  queue,
+  userId,
+  members,
+  onPlayTrack,
+  onRemoveTrack,
+  onClearQueue,
+  onOpenSearch,
+}: {
+  queue: QueuedTrack[];
+  userId: string | null;
+  members: RoomMember[];
+  onPlayTrack: (track: QueuedTrack) => void;
+  onRemoveTrack: (trackId: string) => void;
+  onClearQueue: () => void;
+  onOpenSearch: () => void;
 }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="mx-auto mb-6 w-fit max-w-full px-4 py-2 bg-black/80 backdrop-blur-sm rounded-full border border-white/10 flex flex-wrap items-center justify-center gap-2 text-sm"
-    >
-      {avatar && (
-        <img
-          src={avatar}
-          alt={name || 'Partner'}
-          className="w-6 h-6 rounded-full border border-spotify-green"
-        />
-      )}
-      <span className="text-white font-medium">{name || 'Partner'}</span>
-      <span className={`w-2 h-2 rounded-full ${
-        status === 'synced' ? 'bg-spotify-green' :
-        status === 'searching' ? 'bg-yellow-500' :
-        status === 'buffering' ? 'bg-blue-500' :
-        'bg-gray-500'
-      }`} />
-      <span className="text-spotify-lightgray text-xs capitalize">{status}</span>
-      {device && (
-        <span className="text-spotify-lightgray/70 text-xs">{device}</span>
-      )}
-    </motion.div>
+    <section id="shared-queue" className="h-[min(20rem,calc(100dvh-25rem))] min-h-64 flex flex-col rounded-2xl border border-white/10 bg-spotify-gray/80 overflow-hidden">
+      <header className="flex items-center justify-between gap-3 p-4 border-b border-white/10">
+        <div>
+          <h2 className="font-semibold text-white">Shared queue</h2>
+          <p className="text-xs text-spotify-lightgray/60">{queue.length} {queue.length === 1 ? 'track' : 'tracks'}</p>
+        </div>
+        {queue.length > 0 && (
+          <button
+            type="button"
+            className="min-h-11 px-3 rounded-lg text-xs text-spotify-lightgray hover:text-white hover:bg-white/10"
+            onClick={onClearQueue}
+          >
+            Clear
+          </button>
+        )}
+      </header>
+
+      <div className="flex-1 min-h-0 overflow-y-auto p-2 sm:p-3">
+        {queue.length === 0 ? (
+          <div className="h-full min-h-48 flex flex-col items-center justify-center text-center text-spotify-lightgray/65">
+            <ListMusic className="w-10 h-10 mb-3 opacity-40" />
+            <p className="font-medium text-white/80">Your queue is clear</p>
+            <p className="mt-1 text-sm">Add something for everyone to hear next.</p>
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              className="mt-4 min-h-11 px-4 rounded-full bg-white/10 text-white hover:bg-white/15"
+            >
+              Find music
+            </button>
+          </div>
+        ) : (
+          <ul className="space-y-1">
+            {queue.map((track, index) => {
+              const addedBy = track.addedBy === userId
+                ? 'You'
+                : members.find((member) => member.user_id === track.addedBy)?.display_name || 'Partner';
+
+              return (
+                <li
+                  key={`${track.id}-${index}`}
+                  className="flex items-center gap-2 p-2 rounded-xl hover:bg-white/5 transition-colors"
+                >
+                  <span className="w-5 text-right text-xs text-spotify-lightgray/45">{index + 1}</span>
+                  <img
+                    src={track.album.images[1]?.url || track.album.images[0]?.url || '/placeholder-album.png'}
+                    alt=""
+                    className="w-10 h-10 shrink-0 rounded object-cover"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-white truncate">{track.name}</p>
+                    <p className="text-xs text-spotify-lightgray/60 truncate">
+                      {track.artists.map((artist) => artist.name).join(', ')} · Added by {addedBy}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="w-10 h-10 shrink-0 flex items-center justify-center rounded-full text-spotify-green hover:bg-white/10"
+                    onClick={() => onPlayTrack(track)}
+                    aria-label={`Play ${track.name} now`}
+                    title="Play now"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                  </button>
+                  <button
+                    type="button"
+                    className="w-10 h-10 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray/60 hover:text-red-400 hover:bg-white/10"
+                    onClick={() => onRemoveTrack(track.id)}
+                    aria-label={`Remove ${track.name} from the shared queue`}
+                    title="Remove from shared queue"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -69,6 +142,8 @@ export function Player() {
     progressMs,
     durationMs,
     volume,
+    deviceId,
+    deviceName,
     shuffle,
     repeat,
     queue,
@@ -78,6 +153,8 @@ export function Player() {
     partnerStatus,
     partnerDevice,
     ambientColor,
+    audioActivationRequired,
+    roomReactions,
     play,
     pause,
     seek,
@@ -86,16 +163,18 @@ export function Player() {
     changeVolume,
     toggleShuffle,
     toggleRepeat,
-    queueTrack,
     removeQueuedTrack,
-    reorderQueuedTracks,
     clearQueuedTracks,
+    activateAudio,
+    sendReaction,
     initializePlayer,
   } = useSpotifyPlayer();
   
-  const { userId } = useRoomStore();
+  const { userId, members } = useRoomStore();
+  const { addToast } = usePlayerStore();
   const [isVolumeOpen, setIsVolumeOpen] = useState(false);
-  const [isQueueOpen, setIsQueueOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<PlayerTab>('player');
+  const [isDesktop, setIsDesktop] = useState(false);
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
   const progressRef = useRef<HTMLDivElement>(null);
   const isProgressDraggingRef = useRef(false);
@@ -106,6 +185,14 @@ export function Player() {
   useEffect(() => {
     initializePlayer();
   }, [initializePlayer]);
+
+  useEffect(() => {
+    const desktopQuery = window.matchMedia('(min-width: 1024px)');
+    const updateViewport = () => setIsDesktop(desktopQuery.matches);
+    updateViewport();
+    desktopQuery.addEventListener('change', updateViewport);
+    return () => desktopQuery.removeEventListener('change', updateViewport);
+  }, []);
   
   const getProgressAtPointer = (clientX: number) => {
     if (!progressRef.current || durationMs <= 0) return null;
@@ -280,24 +367,203 @@ export function Player() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isPlaying, progressMs, durationMs, volume, play, pause, seek, next, previous, changeVolume, toggleShuffle, toggleRepeat]);
+
+  const handleQueueTrackPlay = async (track: QueuedTrack) => {
+    try {
+      const started = await play(track.uri, 0, true);
+      if (!started) {
+        addToast({ message: 'Spotify is still connecting. Try again in a moment.', type: 'warning' });
+        return;
+      }
+      setActiveTab('player');
+      addToast({ message: `Playing "${track.name}" now`, type: 'success' });
+    } catch (error) {
+      addToast({ message: getSpotifyPlaybackErrorMessage(error), type: 'error' });
+    }
+  };
+
+  const renderWorkspace = (playerContent: ReactNode) => (
+    <div className="relative pb-24 lg:pb-0">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.08fr)_minmax(22rem,0.92fr)] lg:items-start">
+        <section className={activeTab === 'player' ? 'block min-w-0' : 'hidden min-w-0 lg:block'}>
+          <div className="overflow-hidden rounded-2xl border border-white/10 bg-spotify-dark shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                  audioActivationRequired ? 'bg-amber-400' :
+                  deviceId && partnerConnected ? 'bg-spotify-green' :
+                  'bg-spotify-lightgray/50 animate-pulse'
+                }`} />
+                <span className={`text-sm font-semibold ${
+                  audioActivationRequired ? 'text-amber-300' :
+                  deviceId && partnerConnected ? 'text-spotify-green' :
+                  'text-spotify-lightgray'
+                }`}>
+                  {audioActivationRequired ? 'Tap to Enable Audio' : deviceId && partnerConnected ? 'Synced' : 'Connecting...'}
+                </span>
+                <span className="hidden sm:inline truncate text-xs text-spotify-lightgray/50">
+                  {deviceName || (deviceId ? 'Spotify Web Player' : 'Waiting for Spotify device')}
+                </span>
+              </div>
+              {partnerConnected && (
+                <div className="flex min-w-0 items-center gap-2 text-xs text-spotify-lightgray">
+                  {partnerAvatar && (
+                    <img src={partnerAvatar} alt="" className="h-6 w-6 rounded-full object-cover" />
+                  )}
+                  <span className="truncate">{partnerName || 'Partner'} · {partnerStatus}</span>
+                  {partnerDevice && <span className="hidden xl:inline truncate text-spotify-lightgray/50">{partnerDevice}</span>}
+                </div>
+              )}
+            </div>
+
+            {audioActivationRequired && (
+              <button
+                type="button"
+                className="mx-4 mt-4 flex min-h-12 w-[calc(100%-2rem)] items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 font-semibold text-black transition hover:bg-amber-200"
+                onClick={() => {
+                  void activateAudio().then((activated) => {
+                    if (!activated) addToast({
+                      message: 'Tap again after the Spotify player finishes connecting.',
+                      type: 'warning',
+                    });
+                  });
+                }}
+              >
+                <Radio className="h-4 w-4" />
+                Tap to Enable Audio
+              </button>
+            )}
+
+            {playerContent}
+
+            <div className="flex items-center justify-center gap-2 border-t border-white/5 px-3 py-3 sm:gap-3">
+              <span className="mr-1 text-xs text-spotify-lightgray/60">React</span>
+              {(['❤️', '🔥', '😭', '✨'] as const).map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-white/5 text-xl transition hover:scale-110 hover:bg-white/10 active:scale-95"
+                  aria-label={`Send ${emoji} reaction`}
+                  onClick={() => {
+                    void sendReaction(emoji).then((sent) => {
+                      if (!sent) addToast({
+                        message: 'Room connection is still starting. Try your reaction again shortly.',
+                        type: 'warning',
+                      });
+                    });
+                  }}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <aside className={activeTab === 'player' ? 'hidden min-w-0 lg:block' : 'block min-w-0 lg:block'}>
+          <div className="grid gap-4">
+            <div className={activeTab === 'search' ? 'block' : 'hidden lg:block'}>
+              <SearchPanel
+                embedded
+                active={isDesktop || activeTab === 'search'}
+                focusOnActive={!isDesktop && activeTab === 'search'}
+                onClose={() => setActiveTab('player')}
+              />
+            </div>
+            <div className={activeTab === 'queue' ? 'block' : 'hidden lg:block'}>
+              <SharedQueuePanel
+                queue={queue}
+                userId={userId}
+                members={members}
+                onPlayTrack={(track) => { void handleQueueTrackPlay(track); }}
+                onRemoveTrack={(trackId) => { void removeQueuedTrack(trackId); }}
+                onClearQueue={() => { void clearQueuedTracks(); }}
+                onOpenSearch={() => {
+                  setActiveTab('search');
+                  if (isDesktop) document.getElementById('spotify-search-input')?.focus();
+                }}
+              />
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-spotify-dark/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1.5 backdrop-blur-xl lg:hidden" aria-label="Room panels">
+        <div className="mx-auto grid max-w-lg grid-cols-3">
+          {([
+            { id: 'player', label: 'Player', icon: Music },
+            { id: 'search', label: 'Search', icon: Search },
+            { id: 'queue', label: 'Queue', icon: ListMusic },
+          ] as const).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              aria-pressed={activeTab === id}
+              className={`relative flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-xl text-xs transition ${
+                activeTab === id ? 'text-spotify-green' : 'text-spotify-lightgray/70'
+              }`}
+            >
+              <span className="relative">
+                <Icon className="h-5 w-5" />
+                {id === 'queue' && queue.length > 0 && (
+                  <span className="absolute -right-2 -top-2 min-w-4 rounded-full bg-spotify-green px-1 text-[10px] leading-4 text-black">
+                    {queue.length > 99 ? '99+' : queue.length}
+                  </span>
+                )}
+              </span>
+              {label}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[60] sm:bottom-4">
+        <div className="relative mx-auto h-20 max-w-7xl">
+          <AnimatePresence>
+            {roomReactions.map((reaction, index) => (
+              <motion.div
+                key={reaction.id}
+                initial={{ opacity: 0, y: 18, scale: 0.7 }}
+                animate={{ opacity: 1, y: -70, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.8 }}
+                transition={{ duration: 1.8, ease: 'easeOut' }}
+                className="absolute bottom-0 flex items-center gap-2 rounded-full border border-white/10 bg-black/70 px-3 py-2 shadow-xl backdrop-blur"
+                style={{ left: `${8 + (index % 4) * 21}%` }}
+                aria-live="polite"
+              >
+                <span className="text-2xl">{reaction.emoji}</span>
+                <span className="max-w-24 truncate text-xs text-white">{reaction.senderName}</span>
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </div>
+      </div>
+    </div>
+  );
   
   if (!currentTrack) {
-    return (
+    return renderWorkspace(
       <motion.div
-        className="w-full h-full flex items-center justify-center bg-spotify-dark"
+        className="flex min-h-[26rem] items-center justify-center bg-gradient-to-br from-spotify-dark via-spotify-dark to-spotify-gray/40 p-6"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         style={{ background: ambientColor ? `radial-gradient(ellipse at center, ${ambientColor}33 0%, #121212 70%)` : undefined }}
       >
         <div className="text-center text-spotify-lightgray">
-          <Music className="w-16 h-16 mx-auto mb-4 opacity-50" />
-          <p className="text-lg">No track playing</p>
-          <p className="text-sm mt-1">Start a session and play something together!</p>
-          {partnerConnected && (
-            <div className="mt-6">
-              <PartnerBadge name={partnerName} avatar={partnerAvatar} status={partnerStatus} device={partnerDevice} />
-            </div>
-          )}
+          <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-3xl bg-white/5">
+            <Music className="h-10 w-10 opacity-60" />
+          </div>
+          <p className="text-xl font-semibold text-white">Your room is ready</p>
+          <p className="mt-2 text-sm">Choose a track or playlist to start listening together.</p>
+          <button
+            type="button"
+            className="mt-6 inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-spotify-green px-5 font-semibold text-black transition hover:bg-green-400"
+            onClick={() => setActiveTab('search')}
+          >
+            <Search className="h-4 w-4" />
+            Find music
+          </button>
         </div>
       </motion.div>
     );
@@ -306,9 +572,9 @@ export function Player() {
   const progressPercent = durationMs > 0 ? (progressMs / durationMs) * 100 : 0;
   const hoverPercent = hoverProgress !== null && durationMs > 0 ? (hoverProgress / durationMs) * 100 : 0;
   
-  return (
+  return renderWorkspace(
     <motion.div
-      className="w-full h-full flex flex-col bg-spotify-dark relative overflow-hidden"
+      className="relative flex min-h-[34rem] flex-col bg-spotify-dark sm:min-h-[38rem]"
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4 }}
@@ -342,6 +608,13 @@ export function Player() {
             exit={{ opacity: 0, scale: 0.9, rotateY: -10 }}
             transition={{ duration: 0.4, ease: 'easeOut' }}
           >
+            {ambientColor && (
+              <div
+                className="pointer-events-none absolute -inset-8 rounded-full opacity-30 blur-3xl"
+                style={{ backgroundColor: ambientColor }}
+                aria-hidden="true"
+              />
+            )}
             {/* Album Art */}
             <div className="relative w-[min(64vw,16rem)] h-[min(64vw,16rem)] sm:w-72 sm:h-72 md:w-80 md:h-80 rounded-xl overflow-hidden shadow-2xl">
               <img
@@ -416,11 +689,6 @@ export function Player() {
         </AnimatePresence>
       </motion.div>
       
-      {/* Partner Status Indicator: in the page flow, so it never covers the controls */}
-      {partnerConnected && (
-        <PartnerBadge name={partnerName} avatar={partnerAvatar} status={partnerStatus} device={partnerDevice} />
-      )}
-      
       {/* Progress Bar */}
       <div className="px-3 sm:px-8 pb-4 relative z-10">
         <div
@@ -433,7 +701,7 @@ export function Player() {
           aria-valuenow={progressMs}
           aria-valuetext={`${formatTime(progressMs)} of ${formatTime(durationMs)}`}
           tabIndex={0}
-          className="relative h-1.5 rounded-full bg-spotify-gray cursor-pointer touch-none"
+          className="group relative h-2 rounded-full bg-spotify-gray cursor-pointer touch-none"
           onPointerDown={handleProgressPointerDown}
           onPointerMove={handleProgressPointerMove}
           onPointerUp={handleProgressPointerUp}
@@ -471,7 +739,7 @@ export function Player() {
           
           {/* Progress handle */}
           <motion.div
-            className="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white shadow-lg transform -translate-x-1/2 opacity-0 group-hover:opacity-100"
+            className="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white shadow-lg transform -translate-x-1/2 opacity-0 transition-opacity group-hover:opacity-100"
             style={{ left: `${progressPercent}%` }}
             animate={{ left: `${progressPercent}%` }}
             transition={{ duration: 0.1, ease: 'linear' }}
@@ -491,8 +759,8 @@ export function Player() {
           {/* Time tooltip on hover */}
           {hoverProgress !== null && (
             <motion.div
-              className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2 py-1 bg-black/80 rounded text-xs text-white whitespace-nowrap"
-              style={{ left: `${hoverPercent}%` }}
+              className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2 py-1 bg-black/80 rounded text-xs text-white whitespace-nowrap transition-all"
+              style={{ left: `${Math.min(Math.max(hoverPercent, 8), 92)}%` }}
               initial={{ opacity: 0, y: 5 }}
               animate={{ opacity: 1, y: 0 }}
             >
@@ -588,8 +856,13 @@ export function Player() {
               <motion.button
                 whileTap={{ scale: 0.9 }}
                 whileHover={{ scale: 1.1 }}
-                className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10 transition-colors"
-                onClick={() => setIsQueueOpen(!isQueueOpen)}
+                className="relative p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10 transition-colors"
+                onClick={() => {
+                  setActiveTab('queue');
+                  if (isDesktop) {
+                    document.getElementById('shared-queue')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                  }
+                }}
                 aria-label={`Queue (${queue.length})`}
               >
                 <ListMusic className="w-5 h-5" />
@@ -655,88 +928,6 @@ export function Player() {
           </div>
         </div>
       </div>
-      
-      
-      {/* Queue Panel */}
-      {isQueueOpen && (
-        <motion.div
-          initial={{ opacity: 0, x: 300 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: 300 }}
-          className="fixed inset-y-0 right-0 w-full max-w-md bg-spotify-dark border-l border-white/10 z-50 flex flex-col"
-        >
-          <div className="flex items-center justify-between p-4 border-b border-white/10">
-            <h3 className="text-lg font-semibold">Queue ({queue.length})</h3>
-            <motion.button
-              whileTap={{ scale: 0.9 }}
-              className="p-2 rounded-full text-spotify-lightgray/70 hover:text-white hover:bg-white/10"
-              onClick={() => setIsQueueOpen(false)}
-            >
-              <MoreHorizontal className="w-5 h-5" />
-            </motion.button>
-          </div>
-          
-          <div className="flex-1 overflow-y-auto p-4">
-            {queue.length === 0 ? (
-              <div className="text-center text-spotify-lightgray/50 py-12">
-                <ListMusic className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                <p>Queue is empty</p>
-                <p className="text-sm mt-1">Add tracks to play next</p>
-              </div>
-            ) : (
-              <ul className="space-y-2">
-                {queue.map((track, index) => (
-                  <motion.li
-                    key={`${track.id}-${index}`}
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: index * 0.03 }}
-                    className="flex items-center gap-3 p-2 rounded-lg hover:bg-white/5 transition-colors group"
-                  >
-                    <span className="text-spotify-lightgray/50 w-6 text-right text-sm">{index + 1}</span>
-                    <img
-                      src={track.album.images[1]?.url || track.album.images[0]?.url}
-                      alt=""
-                      className="w-10 h-10 rounded object-cover"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-white truncate text-sm font-medium">{track.name}</p>
-                      <p className="text-spotify-lightgray/60 truncate text-xs">
-                        {track.artists.map(a => a.name).join(', ')}
-                      </p>
-                    </div>
-                    {track.addedBy !== userId && (
-                      <span className="text-xs text-spotify-green px-2 py-0.5 rounded bg-spotify-green/10">
-                        Added by partner
-                      </span>
-                    )}
-                    <motion.button
-                      whileTap={{ scale: 0.9 }}
-                      className="p-1 rounded text-spotify-lightgray/50 hover:text-red-500 hover:bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity"
-                      onClick={() => removeQueuedTrack(track.id)}
-                    >
-                      <MoreHorizontal className="w-4 h-4" />
-                    </motion.button>
-                  </motion.li>
-                ))}
-              </ul>
-            )}
-          </div>
-          
-          {queue.length > 0 && (
-            <div className="p-4 border-t border-white/10">
-              <motion.button
-                whileTap={{ scale: 0.98 }}
-                className="w-full py-2 px-4 bg-spotify-gray rounded-lg text-white text-sm font-medium hover:bg-white/10 transition-colors"
-                onClick={() => { clearQueuedTracks(); setIsQueueOpen(false); }}
-              >
-                Clear Queue
-              </motion.button>
-            </div>
-          )}
-        </motion.div>
-      )}
-      
     </motion.div>
   );
 }

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { SpotifyTrack, PlaybackState, QueuedTrack, ToastNotification } from '@/types';
+import type { SpotifyTrack, PlaybackState, QueuedTrack, RoomReaction, ToastNotification } from '@/types';
 
 interface PlayerState {
   // Current playback state
@@ -27,6 +27,7 @@ interface PlayerState {
   partnerAvatar: string | null;
   partnerStatus: 'synced' | 'searching' | 'buffering' | 'disconnected';
   partnerDevice: string | null;
+  roomReactions: RoomReaction[];
   
   // UI state
   toasts: ToastNotification[];
@@ -61,6 +62,8 @@ interface PlayerState {
   // Sync actions
   setSynced: (synced: boolean) => void;
   setPartnerInfo: (info: { connected: boolean; name: string | null; avatar: string | null; status: 'synced' | 'searching' | 'buffering' | 'disconnected'; device: string | null }) => void;
+  addRoomReaction: (reaction: RoomReaction) => void;
+  removeRoomReaction: (id: string) => void;
   
   // Toast actions
   addToast: (toast: Omit<ToastNotification, 'id'>) => void;
@@ -98,6 +101,7 @@ const initialState = {
   partnerAvatar: null,
   partnerStatus: 'disconnected' as const,
   partnerDevice: null,
+  roomReactions: [],
   toasts: [],
   ambientColor: null,
   isSearching: false,
@@ -195,6 +199,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     partnerStatus: info.status,
     partnerDevice: info.device,
   }),
+
+  addRoomReaction: (reaction) => {
+    set((prev) => ({
+      roomReactions: [...prev.roomReactions.filter((item) => item.id !== reaction.id), reaction].slice(-8),
+    }));
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => get().removeRoomReaction(reaction.id), 2400);
+    }
+  },
+
+  removeRoomReaction: (id) => set((prev) => ({
+    roomReactions: prev.roomReactions.filter((reaction) => reaction.id !== id),
+  })),
   
   addToast: (toast) => set((prev) => ({
     toasts: [...prev.toasts, { ...toast, id: crypto.randomUUID() }],
