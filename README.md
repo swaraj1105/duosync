@@ -47,6 +47,7 @@ Required environment variables:
 - `NEXT_PUBLIC_REDIRECT_URI` - e.g., `http://localhost:3000/api/auth/callback`
 - `NEXT_PUBLIC_SUPABASE_URL` - From Supabase project settings
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY` - From Supabase project settings
+- `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_JWT_SECRET` - Server-only Supabase credentials; never expose them with a `NEXT_PUBLIC_` prefix
 
 ### 3. Set Up Spotify Developer Dashboard
 
@@ -72,10 +73,16 @@ After playlist access is deployed, existing users must log out and reconnect Spo
 2. Go to SQL Editor and run the schema from `supabase-schema.sql`
 3. Run `supabase-migration-multi-guest-rooms.sql` in the SQL Editor to enable up to five participants per room. Run this migration on existing projects too.
 4. Run `supabase-migration-room-cleanup.sql` in the SQL Editor to enable daily cleanup of stale guest memberships and rooms inactive for 24 hours. It schedules the cleanup for 03:00 in the database's cron timezone and preserves rooms with a recent member heartbeat.
-5. Enable Realtime for `rooms` and `room_members` tables:
+5. After deploying the server-authenticated room API and setting its server-only credentials in every environment, run `supabase-migration-secure-room-access.sql` to enable RLS for room tables and authorize private Realtime channels.
+6. Enable Realtime for `rooms` and `room_members` tables:
    - Go to Database → Replication
    - Enable replication for both tables
-6. Copy Project URL and Anon Key to `.env.local`
+7. Copy Project URL and Anon Key to `.env.local`
+8. Add the server-only `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_JWT_SECRET` to `.env.local` and Vercel's Production/Preview environments. Find them in Supabase Project Settings → API. Never expose either value with a `NEXT_PUBLIC_` prefix.
+
+Room database operations now go through server routes that verify the caller's Spotify account. Direct browser access to `rooms` and `room_members` is denied by RLS. Realtime room channels use short-lived member-scoped tokens.
+
+**Rollout warning:** RLS is project-wide. Do not apply the security migration while an older deployment still accesses room tables directly with the anon key. If Preview and Production share one Supabase project, coordinate the deployment and migration or use a separate Supabase project for Preview.
 
 ### 5. Run Development Server
 
@@ -161,7 +168,11 @@ NEXT_PUBLIC_SPOTIFY_CLIENT_ID=your_client_id
 NEXT_PUBLIC_REDIRECT_URI=https://your-domain.com/api/auth/callback
 NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+SUPABASE_JWT_SECRET=your_supabase_jwt_secret
 ```
+
+Keep the last two values server-only in Vercel. Add them to every environment using the project; never prefix them with `NEXT_PUBLIC_`.
 
 Update Spotify redirect URI in Developer Dashboard to match production URL.
 

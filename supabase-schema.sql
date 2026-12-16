@@ -35,10 +35,11 @@ CREATE INDEX idx_rooms_guest_id ON rooms(guest_id);
 CREATE INDEX idx_room_members_room_id ON room_members(room_id);
 CREATE INDEX idx_room_members_user_id ON room_members(user_id);
 
--- Row Level Security (RLS) - Disabled for anon key usage
--- App-level authorization handles access control
-ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;
-ALTER TABLE room_members DISABLE ROW LEVEL SECURITY;
+-- Room data is accessed through server-side, Spotify-authenticated API routes.
+ALTER TABLE rooms ENABLE ROW LEVEL SECURITY;
+ALTER TABLE room_members ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE rooms, room_members FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE rooms, room_members TO service_role;
 
 -- Function to update updated_at timestamp
 CREATE OR REPLACE FUNCTION update_updated_at_column()
