@@ -1,22 +1,16 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LogOut, X } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useRoomStore } from '@/stores/roomStore';
+import { useAuthHydration } from '@/hooks/useAuthHydration';
 import { RoomLobby } from '@/components/Room';
 import { Player } from '@/components/Player';
 import type { ToastNotification } from '@/types';
-
-function getCookie(name: string): string | null {
-  const value = `; ${document.cookie}`;
-  const parts = value.split(`; ${name}=`);
-  if (parts.length === 2) return parts.pop()?.split(';').shift() || null;
-  return null;
-}
 
 function ToastBanner({ toast }: { toast: ToastNotification }) {
   useEffect(() => {
@@ -55,38 +49,10 @@ function ToastBanner({ toast }: { toast: ToastNotification }) {
 
 export default function Home() {
   const router = useRouter();
-  const { isAuthenticated, user, setAuth, logout } = useAuthStore();
+  const { isAuthenticated, user, logout } = useAuthStore();
   const { currentRoom } = useRoomStore();
   const { toasts } = usePlayerStore();
-  const [hydrated, setHydrated] = useState(false);
-  
-  // Hydrate auth from cookies on mount
-  useEffect(() => {
-    const accessToken = getCookie('spotify_access_token');
-    const refreshToken = getCookie('spotify_refresh_token');
-    const userStr = getCookie('spotify_user');
-    const expiresAtCookie = getCookie('spotify_access_token_expires_at');
-    const cookieExpiresAt = Number(expiresAtCookie);
-    const expiresAt = expiresAtCookie && Number.isFinite(cookieExpiresAt) ? cookieExpiresAt : 0;
-    
-    if (accessToken && refreshToken && userStr && !useAuthStore.getState().isAuthenticated) {
-      try {
-        const user = JSON.parse(decodeURIComponent(userStr));
-        setAuth({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-          expires_in: Math.max(0, (expiresAt - Date.now()) / 1000),
-          token_type: 'Bearer',
-          scope: '',
-        }, user);
-      } catch (e) {
-        console.error('Failed to parse user cookie:', e);
-      }
-    } else if (useAuthStore.getState().isAuthenticated) {
-      useAuthStore.setState({ expiresAt });
-    }
-    setHydrated(true);
-  }, [setAuth]);
+  const hydrated = useAuthHydration();
   
   // Handle URL room code
   useEffect(() => {

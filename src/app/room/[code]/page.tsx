@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useRoomSync } from '@/hooks/useRoomSync';
+import { useAuthHydration } from '@/hooks/useAuthHydration';
 import { useAuthStore } from '@/stores/authStore';
 
 export default function RoomPage() {
@@ -10,17 +11,17 @@ export default function RoomPage() {
   const params = useParams<{ code: string }>();
   const { isAuthenticated } = useAuthStore();
   const { joinRoom } = useRoomSync();
+  const hydrated = useAuthHydration();
   const joinAttemptedRef = useRef(false);
   
   const roomCode = typeof params.code === 'string' ? params.code : '';
   
   useEffect(() => {
     const handleJoin = async () => {
-      if (!roomCode) return;
+      if (!hydrated || !roomCode) return;
       
       if (!isAuthenticated) {
-        // Redirect to login with room code as parameter
-        router.push(`/api/auth/login?redirect=/room/${roomCode}`);
+        window.location.assign(`/api/auth/login?redirect=${encodeURIComponent(`/room/${roomCode}`)}`);
         return;
       }
       
@@ -31,7 +32,7 @@ export default function RoomPage() {
     };
     
     handleJoin();
-  }, [roomCode, isAuthenticated, joinRoom, router]);
+  }, [hydrated, roomCode, isAuthenticated, joinRoom, router]);
   
   return (
     <div className="min-h-screen bg-spotify-dark flex items-center justify-center">

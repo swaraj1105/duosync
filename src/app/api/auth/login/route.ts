@@ -16,7 +16,9 @@ export async function GET(request: NextRequest) {
     // fail with state_mismatch. So start over on the configured address.
     const requestHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
     if (requestHost && requestHost !== new URL(baseUrl).host) {
-      return NextResponse.redirect(new URL('/api/auth/login', baseUrl));
+      const loginUrl = new URL('/api/auth/login', baseUrl);
+      loginUrl.searchParams.set('redirect', safeRedirect);
+      return NextResponse.redirect(loginUrl);
     }
 
     const { codeVerifier, codeChallenge } = await generatePKCEChallenge();
