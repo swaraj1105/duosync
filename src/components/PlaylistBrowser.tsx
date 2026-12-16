@@ -205,7 +205,7 @@ export function PlaylistBrowser({
           {playlistTracks.map((track, index) => (
             <div
               key={`${selectedPlaylist.id}-${track.id}-${index}`}
-              className="grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1 p-2 rounded-xl hover:bg-white/5 sm:flex sm:gap-2"
+              className="grid grid-cols-[2.5rem_minmax(0,1fr)_2.75rem_2.75rem] items-center gap-x-1 p-1 rounded-xl hover:bg-white/5 sm:flex sm:gap-2 sm:p-2"
             >
               <img
                 src={track.album.images[0]?.url || '/placeholder-album.png'}
@@ -218,7 +218,7 @@ export function PlaylistBrowser({
                   {track.artists.map((artist) => artist.name).join(', ')}
                 </p>
               </div>
-              <div className="col-span-2 flex justify-end gap-1 sm:ml-auto">
+              <div className="contents sm:ml-auto sm:flex sm:gap-1">
                 <button
                   type="button"
                   className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray hover:text-spotify-green hover:bg-white/10"
