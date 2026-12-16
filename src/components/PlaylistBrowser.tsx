@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, ChevronRight, Loader2, Music, Play, Plus } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, Loader2, Music, Play, Plus } from 'lucide-react';
 import { getCurrentUserPlaylists, getPlaylistTracks } from '@/lib/spotify';
+import { usePlayerStore } from '@/stores/playerStore';
 import type { SpotifyPlaylist, SpotifyTrack } from '@/types';
 
 interface PlaylistBrowserProps {
@@ -29,6 +30,7 @@ export function PlaylistBrowser({
   onAddTrack,
   onPlayPlaylist,
 }: PlaylistBrowserProps) {
+  const queue = usePlayerStore((state) => state.queue);
   const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
   const [nextPlaylistOffset, setNextPlaylistOffset] = useState<number | null>(null);
   const [playlistsLoaded, setPlaylistsLoaded] = useState(false);
@@ -202,7 +204,10 @@ export function PlaylistBrowser({
             </p>
           )}
 
-          {playlistTracks.map((track, index) => (
+          {playlistTracks.map((track, index) => {
+            const isQueued = queue.some((queuedTrack) => queuedTrack.id === track.id);
+
+            return (
             <div
               key={`${selectedPlaylist.id}-${track.id}-${index}`}
               className="grid w-full min-w-0 max-w-full grid-cols-[2.5rem_minmax(0,1fr)_5.5rem] items-center gap-2 p-2 rounded-xl hover:bg-white/5 sm:grid-cols-[2.5rem_minmax(0,1fr)_5.5rem] sm:gap-2 sm:p-2"
@@ -221,11 +226,17 @@ export function PlaylistBrowser({
               <div className="flex w-[5.5rem] shrink-0 items-center justify-end gap-0">
                 <button
                   type="button"
-                  className="w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-spotify-lightgray hover:text-spotify-green hover:bg-white/10"
+                  className={`w-11 h-11 shrink-0 flex items-center justify-center rounded-full ${
+                    isQueued
+                      ? 'bg-spotify-green/10 text-spotify-green'
+                      : 'text-spotify-lightgray hover:text-spotify-green hover:bg-white/10'
+                  }`}
                   onClick={() => onAddTrack(track)}
-                  aria-label={`Add ${track.name} to queue`}
+                  aria-label={isQueued ? `${track.name} is in the queue` : `Add ${track.name} to queue`}
+                  title={isQueued ? 'Already in queue' : 'Add to queue'}
+                  disabled={isQueued}
                 >
-                  <Plus className="w-5 h-5" />
+                  {isQueued ? <Check className="w-4 h-4" /> : <Plus className="w-5 h-5" />}
                 </button>
                 <button
                   type="button"
@@ -237,7 +248,8 @@ export function PlaylistBrowser({
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
 
           {nextTrackOffset !== null && (
             <button

@@ -26,6 +26,7 @@ export function SearchPanel({
   const {
     isSearching,
     searchResults,
+    queue,
     setSearching,
     setSearchResults,
     addToast,
@@ -39,18 +40,10 @@ export function SearchPanel({
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [addedTrackId, setAddedTrackId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
-  const addedFeedbackTimeoutRef = useRef<number | null>(null);
   const playTrackHandlerRef = useRef<(track: SpotifyTrack) => Promise<void>>(async () => {});
 
-  useEffect(() => () => {
-    if (addedFeedbackTimeoutRef.current !== null) {
-      window.clearTimeout(addedFeedbackTimeoutRef.current);
-    }
-  }, []);
-  
   // Debounce search query
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -145,16 +138,6 @@ export function SearchPanel({
   const handleAddTrack = async (track: SpotifyTrack, closeAfterAdd = !embedded) => {
     try {
       await queueTrack({ ...track, addedBy: 'local', addedAt: Date.now() });
-      setAddedTrackId(track.id);
-      if (addedFeedbackTimeoutRef.current !== null) {
-        window.clearTimeout(addedFeedbackTimeoutRef.current);
-      }
-      addedFeedbackTimeoutRef.current = window.setTimeout(() => setAddedTrackId(null), 1600);
-      
-      addToast({
-        message: `Added "${track.name}" to queue`,
-        type: 'success',
-      });
       
       if (closeAfterAdd) {
         setQuery('');
@@ -378,7 +361,10 @@ export function SearchPanel({
           )}
           
           <AnimatePresence>
-            {!isSearching && searchResults.map((track, index) => (
+            {!isSearching && searchResults.map((track, index) => {
+              const isQueued = queue.some((queuedTrack) => queuedTrack.id === track.id);
+
+              return (
               <motion.div
                 key={track.id}
                 initial={{ opacity: 0, x: -20 }}
@@ -407,18 +393,19 @@ export function SearchPanel({
                     whileTap={{ scale: 0.9 }}
                     whileHover={{ scale: 1.1 }}
                     className={`h-11 w-11 min-h-11 shrink-0 flex items-center justify-center rounded-full transition-colors ${
-                      addedTrackId === track.id
+                      isQueued
                         ? 'text-spotify-green bg-spotify-green/10'
                         : 'text-spotify-lightgray/70 hover:text-spotify-green hover:bg-white/10'
                     }`}
-                    aria-label={`Add ${track.name} to queue`}
-                    title={addedTrackId === track.id ? 'Added to queue' : 'Add to queue'}
+                    aria-label={isQueued ? `${track.name} is in the queue` : `Add ${track.name} to queue`}
+                    title={isQueued ? 'Already in queue' : 'Add to queue'}
+                    disabled={isQueued}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleAddTrack(track);
                     }}
                   >
-                    {addedTrackId === track.id ? <Check className="w-4 h-4" /> : <Plus className="w-5 h-5" />}
+                    {isQueued ? <Check className="w-4 h-4" /> : <Plus className="w-5 h-5" />}
                   </motion.button>
                   <motion.button
                     whileTap={{ scale: 0.9 }}
@@ -435,7 +422,8 @@ export function SearchPanel({
                   </motion.button>
                 </div>
               </motion.div>
-            ))}
+              );
+            })}
           </AnimatePresence>
             </>
           ) : (
