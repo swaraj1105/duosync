@@ -328,7 +328,7 @@ export function Player() {
       
       {/* Album Art & Track Info */}
       <motion.div
-        className="flex-1 flex flex-col items-center justify-center p-8 relative z-10"
+        className="flex-1 flex flex-col items-center justify-center p-4 sm:p-8 relative z-10"
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={{ duration: 0.5, delay: 0.1 }}
@@ -343,7 +343,7 @@ export function Player() {
             transition={{ duration: 0.4, ease: 'easeOut' }}
           >
             {/* Album Art */}
-            <div className="relative w-64 h-64 sm:w-72 sm:h-72 md:w-80 md:h-80 rounded-xl overflow-hidden shadow-2xl">
+            <div className="relative w-[min(64vw,16rem)] h-[min(64vw,16rem)] sm:w-72 sm:h-72 md:w-80 md:h-80 rounded-xl overflow-hidden shadow-2xl">
               <img
                 src={currentTrack.album.images[0]?.url || '/placeholder-album.png'}
                 alt={currentTrack.album.name}
@@ -422,7 +422,7 @@ export function Player() {
       )}
       
       {/* Progress Bar */}
-      <div className="px-8 pb-4 relative z-10">
+      <div className="px-3 sm:px-8 pb-4 relative z-10">
         <div
           ref={progressRef}
           role="slider"
@@ -509,10 +509,10 @@ export function Player() {
       </div>
       
       {/* Controls */}
-      <div className="px-8 pb-8 relative z-10">
+      <div className="px-3 sm:px-8 pb-4 sm:pb-8 relative z-10">
         <div className="flex flex-col items-center gap-4">
           {/* Main Controls */}
-          <div className="flex items-center gap-6">
+          <div className="flex items-center gap-2 sm:gap-6">
             {/* Shuffle */}
             <motion.button
               whileTap={{ scale: 0.9 }}
