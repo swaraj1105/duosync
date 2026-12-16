@@ -158,8 +158,8 @@ export default function Home() {
       )}
       
       {/* Main Content */}
-      <main className="flex-1 pt-16 pb-8 px-3 sm:px-4">
-        <div className="max-w-7xl mx-auto w-full">
+      <main className="min-w-0 flex-1 overflow-x-clip pt-16 pb-8 px-3 sm:px-4">
+        <div className="mx-auto w-full min-w-0 max-w-7xl">
           {/* Room Lobby / Player */}
           <RoomLobby />
           

@@ -384,7 +384,7 @@ export function Player() {
 
   const renderWorkspace = (playerContent: ReactNode) => (
     <div className="relative w-full min-w-0 max-w-full overflow-x-clip pb-24 lg:pb-0">
-      <div className="grid w-full min-w-0 gap-4 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:items-start">
+      <div className="grid w-full min-w-0 gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:items-start">
         <section className={activeTab === 'player' ? 'block min-w-0' : 'hidden min-w-0 lg:block'}>
           <div className="overflow-hidden rounded-2xl border border-white/10 bg-spotify-dark shadow-xl">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
@@ -461,8 +461,8 @@ export function Player() {
         </section>
 
         <aside className={activeTab === 'player' ? 'hidden w-full min-w-0 lg:block' : 'block w-full min-w-0 lg:block'}>
-          <div className="grid gap-4">
-            <div className={activeTab === 'search' ? 'block' : 'hidden lg:block'}>
+          <div className="grid min-w-0 gap-4">
+            <div className={activeTab === 'search' ? 'block min-w-0' : 'hidden min-w-0 lg:block'}>
               <SearchPanel
                 embedded
                 active={isDesktop || activeTab === 'search'}
@@ -470,7 +470,7 @@ export function Player() {
                 onClose={() => setActiveTab('player')}
               />
             </div>
-            <div className={activeTab === 'queue' ? 'block' : 'hidden lg:block'}>
+            <div className={activeTab === 'queue' ? 'block min-w-0' : 'hidden min-w-0 lg:block'}>
               <SharedQueuePanel
                 queue={queue}
                 userId={userId}
