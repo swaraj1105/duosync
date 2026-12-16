@@ -383,7 +383,7 @@ export function Player() {
   };
 
   const renderWorkspace = (playerContent: ReactNode) => (
-    <div className="relative w-full min-w-0 pb-24 lg:pb-0">
+    <div className="relative w-full min-w-0 max-w-full overflow-x-clip pb-24 lg:pb-0">
       <div className="grid w-full min-w-0 gap-4 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:items-start">
         <section className={activeTab === 'player' ? 'block min-w-0' : 'hidden min-w-0 lg:block'}>
           <div className="overflow-hidden rounded-2xl border border-white/10 bg-spotify-dark shadow-xl">

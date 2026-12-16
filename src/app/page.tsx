@@ -168,7 +168,7 @@ export default function Home() {
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              className="mt-3 sm:mt-8"
+              className="mt-3 w-full min-w-0 max-w-full overflow-x-clip sm:mt-8"
             >
               <Player />
             </motion.div>
