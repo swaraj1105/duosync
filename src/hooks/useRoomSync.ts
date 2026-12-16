@@ -5,12 +5,13 @@ import { useAuthStore } from '@/stores/authStore';
 import { useRoomStore } from '@/stores/roomStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { supabase } from '@/lib/supabase';
+import { getTrack } from '@/lib/spotify';
 import type { Room, RoomMember } from '@/types';
 
 export function useRoomSync() {
   const { user, accessToken } = useAuthStore();
   const { currentRoom, members, isHost, userId, roomCode, setRoom, setMembers, addMember, removeMember, updateMember, setHost, setUserId, setRoomCode, clearRoom } = useRoomStore();
-  const { setSynced } = usePlayerStore();
+  const { setSynced, setCurrentTrack, setPlaybackState } = usePlayerStore();
   const [isCreating, setIsCreating] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -136,6 +137,30 @@ export function useRoomSync() {
       setHost(updatedRoom.host_id === user.id);
       setUserId(user.id);
       setRoomCode(code.toUpperCase());
+      setCurrentTrack(null);
+      setPlaybackState({ is_playing: false, progress_ms: 0 });
+
+      if (updatedRoom.current_track_id) {
+        try {
+          const track = await getTrack(accessToken, updatedRoom.current_track_id);
+          const updatedAt = Date.parse(updatedRoom.updated_at);
+          const elapsedMs = updatedRoom.is_playing && Number.isFinite(updatedAt)
+            ? Math.max(0, Date.now() - updatedAt)
+            : 0;
+          const progressMs = Math.min(
+            track.duration_ms,
+            Math.max(0, updatedRoom.progress_ms + elapsedMs)
+          );
+          const isPlaying = updatedRoom.is_playing && progressMs < track.duration_ms;
+          setCurrentTrack(track);
+          setPlaybackState({
+            is_playing: isPlaying,
+            progress_ms: progressMs,
+          });
+        } catch (snapshotError) {
+          console.error('Failed to restore room playback snapshot:', snapshotError);
+        }
+      }
       
       // Get existing members
       const { data: membersData } = await supabase
@@ -187,7 +212,7 @@ export function useRoomSync() {
     } finally {
       setIsJoining(false);
     }
-  }, [user, accessToken, setRoom, setHost, setUserId, setRoomCode, setMembers, addMember]);
+  }, [user, accessToken, setRoom, setHost, setUserId, setRoomCode, setCurrentTrack, setPlaybackState, setMembers, addMember]);
   
   // Leave current room
   const leaveRoom = useCallback(async () => {
@@ -227,12 +252,14 @@ export function useRoomSync() {
     if (!currentRoom) return;
     
     try {
-      await supabase
+      const updatedAt = new Date().toISOString();
+      const { error: updateError } = await supabase
         .from('rooms')
-        .update({ ...updates, updated_at: new Date().toISOString() })
+        .update({ ...updates, updated_at: updatedAt })
         .eq('id', currentRoom.id);
+      if (updateError) throw updateError;
       
-      setRoom({ ...currentRoom, ...updates });
+      setRoom({ ...currentRoom, ...updates, updated_at: updatedAt });
     } catch (err) {
       console.error('Update room state error:', err);
     }

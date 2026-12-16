@@ -4,7 +4,8 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useRoomStore } from '@/stores/roomStore';
-import { supabase, createRoomChannel } from '@/lib/supabase';
+import { useRoomSync } from '@/hooks/useRoomSync';
+import { createRoomChannel } from '@/lib/supabase';
 import {
   transferPlayback,
   startPlayback,
@@ -68,6 +69,7 @@ export function useSpotifyPlayer() {
   } = usePlayerStore();
   
   const { currentRoom, userId, isHost } = useRoomStore();
+  const { updateRoomState } = useRoomSync();
   
   const playerRef = useRef<any>(null);
   const initializingRef = useRef(false);
@@ -77,6 +79,7 @@ export function useSpotifyPlayer() {
   const accessTokenRef = useRef(accessToken);
   const volumeRef = useRef(volume);
   const broadcastEventRef = useRef<typeof broadcastEvent | null>(null);
+  const updateRoomStateRef = useRef(updateRoomState);
   const deviceIdRef = useRef<string | null>(null);
   const channelRef = useRef<any>(null);
   const animationFrameRef = useRef<number | null>(null);
@@ -121,6 +124,10 @@ export function useSpotifyPlayer() {
     volumeRef.current = volume;
     broadcastEventRef.current = broadcastEvent;
   }, [accessToken, volume, broadcastEvent]);
+
+  useEffect(() => {
+    updateRoomStateRef.current = updateRoomState;
+  }, [updateRoomState]);
   
   // Handle incoming sync events
   const handleSyncEvent = useCallback(async (event: SyncEvent) => {
@@ -729,6 +736,11 @@ export function useSpotifyPlayer() {
         isPlaying: playback.isPlaying,
       }).catch((error) => {
         console.error('Playback heartbeat failed:', error);
+      });
+      void updateRoomStateRef.current({
+        current_track_id: playback.currentTrack?.id ?? null,
+        is_playing: playback.isPlaying,
+        progress_ms: Math.max(0, Math.round(playback.progressMs)),
       });
     }, 10000);
 
