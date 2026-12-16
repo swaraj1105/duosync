@@ -9,6 +9,7 @@ import { createRoomChannel } from '@/lib/supabase';
 import {
   transferPlayback,
   startPlayback,
+  startPlaylistPlayback,
   pausePlayback,
   seekPlayback,
   nextTrack,
@@ -66,6 +67,7 @@ export function useSpotifyPlayer() {
     setAmbientColor,
     setQueueTrackHandler,
     setPlayTrackHandler,
+    setPlayPlaylistHandler,
   } = usePlayerStore();
   
   const { currentRoom, userId, isHost } = useRoomStore();
@@ -91,6 +93,7 @@ export function useSpotifyPlayer() {
   const seenEventIdsRef = useRef(new Set<string>());
   const controlLockUntilRef = useRef(0);
   const lastTrackBroadcastRef = useRef<string | null>(null);
+  const playlistControllerIdRef = useRef<string | null>(null);
   const sdkAuthErrorNotifiedRef = useRef(false);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   
@@ -153,6 +156,7 @@ export function useSpotifyPlayer() {
     try {
       switch (event.type) {
         case 'play': {
+          playlistControllerIdRef.current = event.payload.playlistControllerId ?? null;
           const { uri, positionMs } = event.payload;
           const targetPosition = adjustedPosition(positionMs);
           if (uri && uri !== currentTrack?.uri) {
@@ -189,12 +193,14 @@ export function useSpotifyPlayer() {
         case 'next':
           if (Date.now() < controlLockUntilRef.current) break;
           controlLockUntilRef.current = Date.now() + 500;
+          if (playlistControllerIdRef.current && playlistControllerIdRef.current !== userId) break;
           await nextTrack(accessToken!, deviceIdRef.current);
           break;
           
         case 'previous':
           if (Date.now() < controlLockUntilRef.current) break;
           controlLockUntilRef.current = Date.now() + 500;
+          if (playlistControllerIdRef.current && playlistControllerIdRef.current !== userId) break;
           await previousTrack(accessToken!, deviceIdRef.current);
           break;
           
@@ -232,6 +238,12 @@ export function useSpotifyPlayer() {
         case 'track_change':
         case 'sync_state':
           {
+            if (
+              event.type === 'sync_state'
+              && event.payload.playlistControllerId !== undefined
+            ) {
+              playlistControllerIdRef.current = event.payload.playlistControllerId;
+            }
             const track = event.payload.track as SpotifyTrack | null;
             if (!track) {
               if (isPlaying) await pausePlayback(accessToken!, deviceIdRef.current);
@@ -272,6 +284,7 @@ export function useSpotifyPlayer() {
               track: currentTrack,
               positionMs: progressMs,
               isPlaying,
+              playlistControllerId: playlistControllerIdRef.current,
             });
           }
           break;
@@ -473,7 +486,9 @@ export function useSpotifyPlayer() {
       const trackId = current_track?.id ?? null;
       const trackChanged = lastTrackBroadcastRef.current !== trackId;
       const isHost = useRoomStore.getState().isHost;
-      if (isHost && trackChanged) {
+      const isPlaylistController = Boolean(userId) && playlistControllerIdRef.current === userId;
+      if ((isHost && !playlistControllerIdRef.current) || isPlaylistController) {
+        if (!trackChanged) return;
         lastTrackBroadcastRef.current = trackId;
         broadcastEventRef.current?.('track_change', {
           track: current_track ? {
@@ -735,6 +750,7 @@ export function useSpotifyPlayer() {
         track: playback.currentTrack,
         positionMs: playback.progressMs,
         isPlaying: playback.isPlaying,
+        playlistControllerId: playlistControllerIdRef.current,
       }).catch((error) => {
         console.error('Playback heartbeat failed:', error);
       });
@@ -773,6 +789,7 @@ export function useSpotifyPlayer() {
     }
 
     playerRef.current?.activateElement?.();
+    if (trackUri) playlistControllerIdRef.current = null;
     
     // Optimistic update
     setPlaybackState({ is_playing: true });
@@ -785,7 +802,11 @@ export function useSpotifyPlayer() {
       }
       
       // Resuming sends no uri of its own, so tell the partner which song to resume.
-      broadcastEvent('play', { uri: trackUri ?? currentTrack?.uri, positionMs: positionMs ?? progressMs });
+      broadcastEvent('play', {
+        uri: trackUri ?? currentTrack?.uri,
+        positionMs: positionMs ?? progressMs,
+        playlistControllerId: playlistControllerIdRef.current,
+      });
       return true;
     } catch (error) {
       console.error('Play error:', error);
@@ -801,6 +822,36 @@ export function useSpotifyPlayer() {
     setPlayTrackHandler(playTrackNow);
     return () => setPlayTrackHandler(null);
   }, [playTrackNow, setPlayTrackHandler]);
+
+  const playPlaylistNow = useCallback(async (playlistUri: string, firstTrackUri: string): Promise<boolean> => {
+    if (!accessToken || !deviceId || !userId) return false;
+
+    playerRef.current?.activateElement?.();
+    playlistControllerIdRef.current = userId;
+    lastTrackBroadcastRef.current = null;
+    setPlaybackState({ is_playing: true });
+
+    try {
+      await startPlaylistPlayback(accessToken, deviceId, playlistUri, firstTrackUri);
+      void broadcastEvent('play', {
+        uri: firstTrackUri,
+        positionMs: 0,
+        playlistControllerId: userId,
+      }).catch((error) => {
+        console.error('Playlist sync broadcast error:', error);
+      });
+      return true;
+    } catch (error) {
+      playlistControllerIdRef.current = null;
+      setPlaybackState({ is_playing: false });
+      throw error;
+    }
+  }, [accessToken, deviceId, userId, setPlaybackState, broadcastEvent]);
+
+  useEffect(() => {
+    setPlayPlaylistHandler(playPlaylistNow);
+    return () => setPlayPlaylistHandler(null);
+  }, [playPlaylistNow, setPlayPlaylistHandler]);
   
   const pause = useCallback(async () => {
     if (!accessToken || !deviceId) return;
@@ -851,12 +902,14 @@ export function useSpotifyPlayer() {
     controlLockUntilRef.current = Date.now() + 500;
     
     try {
-      await nextTrack(accessToken, deviceId);
+      if (!playlistControllerIdRef.current || playlistControllerIdRef.current === userId) {
+        await nextTrack(accessToken, deviceId);
+      }
       broadcastEvent('next', {});
     } catch (error) {
       console.error('Next track error:', error);
     }
-  }, [accessToken, deviceId, broadcastEvent]);
+  }, [accessToken, deviceId, userId, broadcastEvent]);
   
   const previous = useCallback(async () => {
     if (!accessToken || !deviceId) return;
@@ -864,12 +917,14 @@ export function useSpotifyPlayer() {
     controlLockUntilRef.current = Date.now() + 500;
     
     try {
-      await previousTrack(accessToken, deviceId);
+      if (!playlistControllerIdRef.current || playlistControllerIdRef.current === userId) {
+        await previousTrack(accessToken, deviceId);
+      }
       broadcastEvent('previous', {});
     } catch (error) {
       console.error('Previous track error:', error);
     }
-  }, [accessToken, deviceId, broadcastEvent]);
+  }, [accessToken, deviceId, userId, broadcastEvent]);
   
   const changeVolume = useCallback((newVolume: number) => {
     if (!accessToken || !deviceId) return;

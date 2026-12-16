@@ -1,3 +1,10 @@
+import type {
+  SpotifyImage,
+  SpotifyPlaylistPage,
+  SpotifyPlaylistTracksPage,
+  SpotifyTrack as AppSpotifyTrack,
+} from '@/types';
+
 const SPOTIFY_AUTH_URL = 'https://accounts.spotify.com/authorize';
 const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
@@ -82,6 +89,8 @@ const SCOPES = [
   'user-read-playback-state',
   'user-modify-playback-state',
   'user-library-modify',
+  'playlist-read-private',
+  'playlist-read-collaborative',
 ].join(' ');
 
 export async function generatePKCEChallenge(): Promise<{ codeVerifier: string; codeChallenge: string }> {
@@ -275,6 +284,95 @@ export async function searchTracks(accessToken: string, query: string): Promise<
   return data.tracks.items;
 }
 
+export async function getCurrentUserPlaylists(accessToken: string, offset = 0): Promise<SpotifyPlaylistPage> {
+  const params = new URLSearchParams({
+    limit: '50',
+    offset: String(offset),
+  });
+  const response = await spotifyFetch(`${SPOTIFY_API_BASE}/me/playlists?${params.toString()}`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  if (!response.ok) throw await spotifyError(response, 'playlist list');
+
+  const data = await response.json() as {
+    items: Array<{
+      id: string;
+      name: string;
+      description: string | null;
+      images: SpotifyImage[];
+      uri: string;
+      owner?: { display_name?: string | null } | null;
+      items?: { total?: number } | null;
+      tracks?: { total?: number } | null;
+    }>;
+    total: number;
+    offset: number;
+    limit: number;
+    next: string | null;
+  };
+
+  return {
+    items: data.items.map((playlist) => ({
+      id: playlist.id,
+      name: playlist.name,
+      description: playlist.description,
+      images: playlist.images ?? [],
+      uri: playlist.uri,
+      ownerName: playlist.owner?.display_name || 'Spotify user',
+      trackCount: playlist.items?.total ?? playlist.tracks?.total ?? 0,
+    })),
+    total: data.total,
+    nextOffset: data.next ? data.offset + data.limit : null,
+  };
+}
+
+export async function getPlaylistTracks(
+  accessToken: string,
+  playlistId: string,
+  offset = 0
+): Promise<SpotifyPlaylistTracksPage> {
+  const params = new URLSearchParams({
+    limit: '50',
+    offset: String(offset),
+  });
+  const response = await spotifyFetch(
+    `${SPOTIFY_API_BASE}/playlists/${encodeURIComponent(playlistId)}/items?${params.toString()}`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    }
+  );
+  if (!response.ok) throw await spotifyError(response, 'playlist tracks');
+
+  const data = await response.json() as {
+    items: Array<{ item?: AppSpotifyTrack | null; track?: AppSpotifyTrack | null }>;
+    total: number;
+    offset: number;
+    limit: number;
+    next: string | null;
+  };
+  const items = data.items.flatMap(({ item, track }) => {
+    const playlistTrack = item ?? track;
+    if (
+      !playlistTrack
+      || !playlistTrack.uri?.startsWith('spotify:track:')
+      || playlistTrack.is_playable === false
+    ) {
+      return [];
+    }
+    return [playlistTrack];
+  });
+
+  return {
+    items,
+    total: data.total,
+    nextOffset: data.next ? data.offset + data.limit : null,
+  };
+}
+
 export async function getTrack(accessToken: string, trackId: string): Promise<SpotifyTrack> {
   const response = await spotifyFetch(`${SPOTIFY_API_BASE}/tracks/${trackId}`, {
     headers: {
@@ -314,6 +412,32 @@ export async function startPlayback(accessToken: string, deviceId: string | null
   
   if (!response.ok && response.status !== 204) {
     throw await spotifyError(response, 'playback');
+  }
+}
+
+export async function startPlaylistPlayback(
+  accessToken: string,
+  deviceId: string | null,
+  playlistUri: string,
+  firstTrackUri: string
+): Promise<void> {
+  const url = deviceId
+    ? `${SPOTIFY_API_BASE}/me/player/play?device_id=${deviceId}`
+    : `${SPOTIFY_API_BASE}/me/player/play`;
+  const response = await spotifyFetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      context_uri: playlistUri,
+      offset: { uri: firstTrackUri },
+    }),
+  });
+
+  if (!response.ok && response.status !== 204) {
+    throw await spotifyError(response, 'playlist playback');
   }
 }
 

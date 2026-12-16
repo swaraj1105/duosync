@@ -7,6 +7,7 @@ export interface SpotifyTrack {
   uri: string;
   preview_url: string | null;
   external_urls: { spotify: string };
+  is_playable?: boolean;
 }
 
 export interface SpotifyArtist {
@@ -26,6 +27,28 @@ export interface SpotifyImage {
   url: string;
   height: number | null;
   width: number | null;
+}
+
+export interface SpotifyPlaylist {
+  id: string;
+  name: string;
+  description: string | null;
+  images: SpotifyImage[];
+  uri: string;
+  ownerName: string;
+  trackCount: number;
+}
+
+export interface SpotifyPlaylistPage {
+  items: SpotifyPlaylist[];
+  total: number;
+  nextOffset: number | null;
+}
+
+export interface SpotifyPlaylistTracksPage {
+  items: SpotifyTrack[];
+  total: number;
+  nextOffset: number | null;
 }
 
 export interface SpotifyUser {

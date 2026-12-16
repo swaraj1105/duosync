@@ -2,11 +2,12 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, X, Plus, Play, Loader2, Music, Clock } from 'lucide-react';
+import { Search, X, Plus, Play, Loader2, Music, Clock, ListMusic } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { searchTracks } from '@/lib/spotify';
-import type { SpotifyTrack } from '@/types';
+import { PlaylistBrowser } from '@/components/PlaylistBrowser';
+import type { SpotifyPlaylist, SpotifyTrack } from '@/types';
 
 interface SearchPanelProps {
   onClose: () => void;
@@ -14,8 +15,18 @@ interface SearchPanelProps {
 
 export function SearchPanel({ onClose }: SearchPanelProps) {
   const { accessToken } = useAuthStore();
-  const { isSearching, searchResults, setSearching, setSearchResults, addToast, queueTrack, playTrack } = usePlayerStore();
+  const {
+    isSearching,
+    searchResults,
+    setSearching,
+    setSearchResults,
+    addToast,
+    queueTrack,
+    playTrack,
+    playPlaylist,
+  } = usePlayerStore();
   
+  const [activeTab, setActiveTab] = useState<'search' | 'playlists'>('search');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(-1);
@@ -34,6 +45,11 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
   
   // Perform search
   useEffect(() => {
+    if (activeTab !== 'search') {
+      setSearching(false);
+      return;
+    }
+
     if (!debouncedQuery.trim()) {
       setSearchResults([]);
       setSearching(false);
@@ -70,7 +86,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, accessToken, setSearching, setSearchResults]);
+  }, [activeTab, debouncedQuery, accessToken, setSearching, setSearchResults]);
   
   // Handle keyboard navigation
   useEffect(() => {
@@ -110,7 +126,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
     inputRef.current?.focus();
   }, []);
   
-  const handleAddTrack = async (track: SpotifyTrack) => {
+  const handleAddTrack = async (track: SpotifyTrack, closeAfterAdd = true) => {
     try {
       await queueTrack({ ...track, addedBy: 'local', addedAt: Date.now() });
       
@@ -119,9 +135,11 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
         type: 'success',
       });
       
-      setQuery('');
-      setSelectedIndex(-1);
-      onClose();
+      if (closeAfterAdd) {
+        setQuery('');
+        setSelectedIndex(-1);
+        onClose();
+      }
     } catch (error) {
       console.error('Add track error:', error);
       addToast({
@@ -156,6 +174,30 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
   }, [addToast, playTrack, onClose]);
 
   playTrackHandlerRef.current = handlePlayNow;
+
+  const handlePlayPlaylist = useCallback(async (playlist: SpotifyPlaylist, firstTrack: SpotifyTrack) => {
+    try {
+      const started = await playPlaylist(playlist.uri, firstTrack.uri);
+      if (!started) {
+        addToast({
+          message: 'Spotify player is not ready. Wait for it to connect and try again.',
+          type: 'error',
+        });
+        return;
+      }
+
+      addToast({ message: `Playing "${playlist.name}" for the room`, type: 'success' });
+      setQuery('');
+      setSelectedIndex(-1);
+      onClose();
+    } catch (error) {
+      console.error('Play playlist error:', error);
+      addToast({
+        message: error instanceof Error ? error.message : 'Failed to play this playlist',
+        type: 'error',
+      });
+    }
+  }, [addToast, onClose, playPlaylist]);
   
   const formatDuration = (ms: number): string => {
     const totalSeconds = Math.floor(ms / 1000);
@@ -190,43 +232,77 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
             <X className="w-5 h-5" />
           </motion.button>
           
-          <div className="relative flex-1">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-spotify-lightgray/50" />
-            <input
-              ref={inputRef}
-              type="text"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setSelectedIndex(-1);
-              }}
-              placeholder="Search for tracks, artists, albums..."
-              className="w-full px-12 py-3 pl-12 bg-spotify-dark border border-white/10 rounded-xl text-white text-lg placeholder-spotify-lightgray/40 focus:outline-none focus:border-spotify-green focus:ring-2 focus:ring-spotify-green/20"
-              autoComplete="off"
-              spellCheck={false}
-            />
-            {query && (
-              <motion.button
-                whileTap={{ scale: 0.9 }}
-                className="absolute right-1 top-1/2 -translate-y-1/2 w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/50 hover:text-white hover:bg-white/10"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setQuery('');
+          {activeTab === 'search' ? (
+            <div className="relative flex-1 min-w-0">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-spotify-lightgray/50" />
+              <input
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
                   setSelectedIndex(-1);
                 }}
-                aria-label="Clear search"
-              >
-                <X className="w-4 h-4" />
-              </motion.button>
-            )}
-          </div>
+                placeholder="Search for tracks, artists, albums..."
+                className="w-full px-12 py-3 pl-12 bg-spotify-dark border border-white/10 rounded-xl text-white text-lg placeholder-spotify-lightgray/40 focus:outline-none focus:border-spotify-green focus:ring-2 focus:ring-spotify-green/20"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              {query && (
+                <motion.button
+                  whileTap={{ scale: 0.9 }}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 w-11 h-11 flex items-center justify-center rounded-full text-spotify-lightgray/50 hover:text-white hover:bg-white/10"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setQuery('');
+                    setSelectedIndex(-1);
+                  }}
+                  aria-label="Clear search"
+                >
+                  <X className="w-4 h-4" />
+                </motion.button>
+              )}
+            </div>
+          ) : (
+            <div className="flex-1 min-w-0">
+              <p className="font-semibold text-white">Your Spotify playlists</p>
+              <p className="text-xs text-spotify-lightgray/60">Only visible to you</p>
+            </div>
+          )}
         </div>
         
+        <div className="flex gap-2 p-3 border-b border-white/10">
+          <button
+            type="button"
+            className={`flex-1 min-h-11 flex items-center justify-center gap-2 rounded-xl text-sm font-medium ${
+              activeTab === 'search' ? 'bg-white/10 text-white' : 'text-spotify-lightgray hover:bg-white/5'
+            }`}
+            onClick={() => setActiveTab('search')}
+            aria-pressed={activeTab === 'search'}
+          >
+            <Search className="w-4 h-4" />
+            Search
+          </button>
+          <button
+            type="button"
+            className={`flex-1 min-h-11 flex items-center justify-center gap-2 rounded-xl text-sm font-medium ${
+              activeTab === 'playlists' ? 'bg-white/10 text-white' : 'text-spotify-lightgray hover:bg-white/5'
+            }`}
+            onClick={() => setActiveTab('playlists')}
+            aria-pressed={activeTab === 'playlists'}
+          >
+            <ListMusic className="w-4 h-4" />
+            Your Playlists
+          </button>
+        </div>
+
         {/* Results */}
         <div
           ref={resultsRef}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 sm:p-4"
         >
+          {activeTab === 'search' ? (
+            <>
           {isSearching && (
             <motion.div
               className="flex items-center justify-center py-12"
@@ -329,6 +405,16 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
               </motion.div>
             ))}
           </AnimatePresence>
+            </>
+          ) : (
+            <PlaylistBrowser
+              accessToken={accessToken}
+              active={activeTab === 'playlists'}
+              onPlayTrack={handlePlayNow}
+              onAddTrack={(track) => handleAddTrack(track, false)}
+              onPlayPlaylist={handlePlayPlaylist}
+            />
+          )}
         </div>
       </motion.div>
     </motion.div>
