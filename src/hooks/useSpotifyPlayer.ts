@@ -18,7 +18,7 @@ import {
   addToQueue,
   getPlaybackState,
 } from '@/lib/spotify';
-import type { SyncEvent, SpotifyTrack } from '@/types';
+import type { SyncEvent, SpotifyTrack, RoomMember } from '@/types';
 
 declare global {
   interface Window {
@@ -502,6 +502,21 @@ export function useSpotifyPlayer() {
     channel.on('presence', { event: 'sync' }, () => {
       const others = Object.entries(channel.presenceState() as Record<string, any[]>)
         .filter(([key, metas]) => key !== userId && metas.length > 0);
+      
+      // Keep the member list in the room lobby live too: me, plus whoever is here now.
+      const { currentRoom: room, members, setMembers } = useRoomStore.getState();
+      const self = members.find((m) => m.user_id === userId);
+      const present: RoomMember[] = others.map(([key, metas]) => ({
+        user_id: key,
+        display_name: metas[0].name || 'Anonymous',
+        avatar_url: metas[0].avatar ?? null,
+        device_name: metas[0].device ?? null,
+        status: metas[0].status ?? 'synced',
+        is_host: room?.host_id === key,
+        last_seen: new Date().toISOString(),
+      }));
+      setMembers([...(self ? [self] : []), ...present].sort((a, b) => Number(b.is_host) - Number(a.is_host)));
+      
       if (others.length === 0) {
         setPartnerInfo(noPartner);
         return;
