@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Plus,
@@ -18,6 +18,7 @@ import {
 import { useRoomSync } from '@/hooks/useRoomSync';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
+import { getStoredRoomSession, useRoomStore } from '@/stores/roomStore';
 
 const LOGIN_ERRORS: Record<string, string> = {
   state_mismatch: "The Spotify login didn't finish. Please try Connect again.",
@@ -30,24 +31,61 @@ const LOGIN_ERRORS: Record<string, string> = {
 };
 
 export function RoomLobby() {
-  const { isAuthenticated } = useAuthStore();
+  const { isAuthenticated, user } = useAuthStore();
   const { currentRoom, isHost, roomCode, members, isCreating, isJoining, error, createRoom, joinRoom, leaveRoom, copyInviteLink, getInviteLink, clearError } = useRoomSync();
-  const { resetPlayer } = usePlayerStore();
+  const clearRoom = useRoomStore((state) => state.clearRoom);
+  const { resetPlayer, addToast } = usePlayerStore();
   
   const [showJoinModal, setShowJoinModal] = useState(false);
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [isRestoringRoom, setIsRestoringRoom] = useState(false);
+  const roomRestoreAttemptedRef = useRef(false);
 
   // Show why a Spotify login failed (the callback sends ?error=...)
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('error');
     if (code) setLoginError(LOGIN_ERRORS[code] || 'Something went wrong with the Spotify login.');
   }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated || currentRoom || roomRestoreAttemptedRef.current) return;
+
+    const savedRoom = getStoredRoomSession();
+    if (!savedRoom) return;
+    roomRestoreAttemptedRef.current = true;
+
+    if (savedRoom.userId !== user?.id) {
+      clearRoom();
+      return;
+    }
+
+    setIsRestoringRoom(true);
+    void joinRoom(savedRoom.roomCode).then((success) => {
+      if (!success) {
+        addToast({
+          message: 'Could not reconnect to your room. Check your connection and refresh to retry.',
+          type: 'error',
+        });
+      }
+    }).finally(() => setIsRestoringRoom(false));
+  }, [isAuthenticated, currentRoom, user?.id, clearRoom, joinRoom, addToast]);
   
   // If in a room, show room view
   if (currentRoom) {
     return <RoomView />;
+  }
+
+  if (isRestoringRoom) {
+    return (
+      <div className="min-h-screen bg-spotify-dark flex items-center justify-center">
+        <div className="text-center">
+          <div className="w-16 h-16 mx-auto mb-4 border-4 border-spotify-green border-t-transparent rounded-full animate-spin" />
+          <p className="text-spotify-lightgray">Reconnecting to your room...</p>
+        </div>
+      </div>
+    );
   }
   
   // If not authenticated, show login prompt

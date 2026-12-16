@@ -1,6 +1,40 @@
 import { create } from 'zustand';
 import type { Room, RoomMember } from '@/types';
 
+const ROOM_SESSION_STORAGE_KEY = 'duosync-room-session';
+
+interface StoredRoomSession {
+  roomCode: string;
+  userId: string;
+}
+
+export function getStoredRoomSession(): StoredRoomSession | null {
+  if (typeof window === 'undefined') return null;
+
+  try {
+    const storedSession = window.sessionStorage.getItem(ROOM_SESSION_STORAGE_KEY);
+    if (!storedSession) return null;
+
+    const parsed: unknown = JSON.parse(storedSession);
+    if (
+      typeof parsed === 'object'
+      && parsed !== null
+      && 'roomCode' in parsed
+      && typeof parsed.roomCode === 'string'
+      && 'userId' in parsed
+      && typeof parsed.userId === 'string'
+    ) {
+      return { roomCode: parsed.roomCode, userId: parsed.userId };
+    }
+
+    window.sessionStorage.removeItem(ROOM_SESSION_STORAGE_KEY);
+  } catch (error) {
+    console.error('Failed to restore room session:', error);
+  }
+
+  return null;
+}
+
 interface RoomState {
   currentRoom: Room | null;
   members: RoomMember[];
@@ -52,7 +86,33 @@ export const useRoomStore = create<RoomState>((set) => ({
   
   setUserId: (userId) => set({ userId }),
   
-  setRoomCode: (roomCode) => set({ roomCode }),
+  setRoomCode: (roomCode) => set((state) => {
+    if (typeof window !== 'undefined') {
+      try {
+        if (roomCode && state.userId) {
+          window.sessionStorage.setItem(
+            ROOM_SESSION_STORAGE_KEY,
+            JSON.stringify({ roomCode, userId: state.userId })
+          );
+        } else {
+          window.sessionStorage.removeItem(ROOM_SESSION_STORAGE_KEY);
+        }
+      } catch (error) {
+        console.error('Failed to preserve room across refresh:', error);
+      }
+    }
+
+    return { roomCode };
+  }),
   
-  clearRoom: () => set(initialState),
+  clearRoom: () => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(ROOM_SESSION_STORAGE_KEY);
+      } catch (error) {
+        console.error('Failed to clear saved room session:', error);
+      }
+    }
+    set(initialState);
+  },
 }));
