@@ -85,7 +85,7 @@ export function useSpotifyPlayer() {
   const eventIdCounterRef = useRef(0);
   const seenEventIdsRef = useRef(new Set<string>());
   const controlLockUntilRef = useRef(0);
-  const lastTrackBroadcastRef = useRef<{ trackId: string | null; at: number }>({ trackId: null, at: 0 });
+  const lastTrackBroadcastRef = useRef<string | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   
   // Generate unique event ID
@@ -374,10 +374,7 @@ export function useSpotifyPlayer() {
       // Re-request after device activation in case the initial room handshake arrived early.
       try {
         if (useRoomStore.getState().isHost) {
-          lastTrackBroadcastRef.current = {
-            trackId: state?.item?.id ?? null,
-            at: Date.now(),
-          };
+          lastTrackBroadcastRef.current = state?.item?.id ?? null;
           await broadcastEventRef.current?.('track_change', {
             track: state?.item,
             positionMs: state?.progress_ms || 0,
@@ -435,13 +432,11 @@ export function useSpotifyPlayer() {
       setDuration(duration);
 
       const trackId = current_track?.id ?? null;
-      const now = Date.now();
-      const trackChanged = lastTrackBroadcastRef.current.trackId !== trackId;
-      const stateIntervalElapsed = now - lastTrackBroadcastRef.current.at >= 10000;
+      const trackChanged = lastTrackBroadcastRef.current !== trackId;
       const isHost = useRoomStore.getState().isHost;
-      if (isHost && (trackChanged || stateIntervalElapsed)) {
-        lastTrackBroadcastRef.current = { trackId, at: now };
-        broadcastEventRef.current?.(trackChanged ? 'track_change' : 'sync_state', {
+      if (isHost && trackChanged) {
+        lastTrackBroadcastRef.current = trackId;
+        broadcastEventRef.current?.('track_change', {
           track: current_track ? {
             id: current_track.id,
             name: current_track.name,
@@ -688,6 +683,26 @@ export function useSpotifyPlayer() {
       setPartnerInfo(noPartner);
     };
   }, [roomCode, userId, setPartnerInfo]);
+
+  useEffect(() => {
+    if (!roomCode || !isHost || !deviceId) return;
+
+    const interval = window.setInterval(() => {
+      const broadcast = broadcastEventRef.current;
+      if (!broadcast) return;
+
+      const playback = usePlayerStore.getState();
+      void broadcast('sync_state', {
+        track: playback.currentTrack,
+        positionMs: playback.progressMs,
+        isPlaying: playback.isPlaying,
+      }).catch((error) => {
+        console.error('Playback heartbeat failed:', error);
+      });
+    }, 10000);
+
+    return () => window.clearInterval(interval);
+  }, [roomCode, isHost, deviceId]);
   
   // Token refresh check
   useEffect(() => {
