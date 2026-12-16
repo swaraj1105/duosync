@@ -63,6 +63,7 @@ export function useSpotifyPlayer() {
     setPartnerInfo,
     setAmbientColor,
     setQueueTrackHandler,
+    setPlayTrackHandler,
   } = usePlayerStore();
   
   const { currentRoom, userId, isHost } = useRoomStore();
@@ -680,8 +681,8 @@ export function useSpotifyPlayer() {
   }, [isTokenExpired, refreshToken, updateTokens]);
   
   // Player control functions with optimistic updates
-  const play = useCallback(async (trackUri?: string, positionMs?: number) => {
-    if (!accessToken || !deviceId) return;
+  const play = useCallback(async (trackUri?: string, positionMs?: number): Promise<boolean> => {
+    if (!accessToken || !deviceId) return false;
 
     playerRef.current?.activateElement?.();
     
@@ -697,11 +698,20 @@ export function useSpotifyPlayer() {
       
       // Resuming sends no uri of its own, so tell the partner which song to resume.
       broadcastEvent('play', { uri: trackUri ?? currentTrack?.uri, positionMs: positionMs ?? progressMs });
+      return true;
     } catch (error) {
       console.error('Play error:', error);
       setPlaybackState({ is_playing: false });
+      return false;
     }
   }, [accessToken, deviceId, progressMs, currentTrack, setPlaybackState, broadcastEvent]);
+
+  const playTrackNow = useCallback((trackUri: string) => play(trackUri, 0), [play]);
+
+  useEffect(() => {
+    setPlayTrackHandler(playTrackNow);
+    return () => setPlayTrackHandler(null);
+  }, [playTrackNow, setPlayTrackHandler]);
   
   const pause = useCallback(async () => {
     if (!accessToken || !deviceId) return;

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, X, Plus, Loader2, Music, Clock, Heart } from 'lucide-react';
+import { Search, X, Plus, Play, Loader2, Music, Clock } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { searchTracks } from '@/lib/spotify';
@@ -14,13 +14,15 @@ interface SearchPanelProps {
 
 export function SearchPanel({ onClose }: SearchPanelProps) {
   const { accessToken, isPremium } = useAuthStore();
-  const { isSearching, searchResults, setSearching, setSearchResults, addToast, queueTrack } = usePlayerStore();
+  const { isSearching, searchResults, setSearching, setSearchResults, addToast, queueTrack, playTrack } = usePlayerStore();
   
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(-1);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
+  const playTrackHandlerRef = useRef<(track: SpotifyTrack) => Promise<void>>(async () => {});
   
   // Debounce search query
   useEffect(() => {
@@ -32,12 +34,21 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
   
   // Perform search
   useEffect(() => {
-    if (!debouncedQuery.trim() || !accessToken) {
+    if (!debouncedQuery.trim()) {
       setSearchResults([]);
       setSearching(false);
+      setSearchError(null);
+      return;
+    }
+
+    if (!accessToken) {
+      setSearchResults([]);
+      setSearching(false);
+      setSearchError('Connect to Spotify before searching.');
       return;
     }
     
+    setSearchError(null);
     const performSearch = async () => {
       setSearching(true);
       try {
@@ -45,7 +56,10 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
         if (!cancelled) setSearchResults(results);
       } catch (error) {
         console.error('Search error:', error);
-        if (!cancelled) setSearchResults([]);
+        if (!cancelled) {
+          setSearchResults([]);
+          setSearchError('Spotify search failed. Please try again.');
+        }
       } finally {
         if (!cancelled) setSearching(false);
       }
@@ -75,7 +89,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
         case 'Enter':
           e.preventDefault();
           if (selectedIndex >= 0 && searchResults[selectedIndex]) {
-            handleAddTrack(searchResults[selectedIndex]);
+            playTrackHandlerRef.current(searchResults[selectedIndex]);
           }
           break;
         case 'Escape':
@@ -124,6 +138,37 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
       });
     }
   };
+
+  const handlePlayNow = useCallback(async (track: SpotifyTrack) => {
+    if (!isPremium) {
+      addToast({
+        message: 'Spotify Premium is required to play tracks',
+        type: 'warning',
+      });
+      return;
+    }
+
+    try {
+      const started = await playTrack(track.uri);
+      if (!started) {
+        addToast({
+          message: 'Spotify player is not ready. Wait for it to connect and try again.',
+          type: 'error',
+        });
+        return;
+      }
+
+      addToast({ message: `Playing "${track.name}"`, type: 'success' });
+      setQuery('');
+      setSelectedIndex(-1);
+      onClose();
+    } catch (error) {
+      console.error('Play track error:', error);
+      addToast({ message: 'Failed to play this track', type: 'error' });
+    }
+  }, [isPremium, addToast, playTrack, onClose]);
+
+  playTrackHandlerRef.current = handlePlayNow;
   
   const formatDuration = (ms: number): string => {
     const totalSeconds = Math.floor(ms / 1000);
@@ -215,7 +260,18 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
             </motion.div>
           )}
           
-          {!isSearching && query && searchResults.length === 0 && (
+          {!isSearching && searchError && (
+            <motion.div
+              className="text-center py-12"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+            >
+              <Search className="w-16 h-16 mx-auto mb-4 text-red-400/50" />
+              <p className="text-red-300">{searchError}</p>
+            </motion.div>
+          )}
+
+          {!isSearching && query && !searchError && searchResults.length === 0 && (
             <motion.div
               className="text-center py-12"
               initial={{ opacity: 0 }}
@@ -237,7 +293,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
                 className={`flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 transition-colors cursor-pointer ${
                   index === selectedIndex ? 'bg-white/10 outline outline-1 outline-spotify-green' : ''
                 }`}
-                onClick={() => handleAddTrack(track)}
+                onClick={() => handlePlayNow(track)}
                 onMouseEnter={() => setSelectedIndex(index)}
               >
                 <img
@@ -266,12 +322,25 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
                   whileTap={{ scale: 0.9 }}
                   whileHover={{ scale: 1.1 }}
                   className="p-2 rounded-full text-spotify-lightgray/50 hover:text-spotify-green hover:bg-white/10 transition-colors"
+                  aria-label={`Add ${track.name} to queue`}
                   onClick={(e) => {
                     e.stopPropagation();
                     handleAddTrack(track);
                   }}
                 >
                   <Plus className="w-5 h-5" />
+                </motion.button>
+                <motion.button
+                  whileTap={{ scale: 0.9 }}
+                  whileHover={{ scale: 1.1 }}
+                  className="p-2 rounded-full text-spotify-green hover:bg-white/10 transition-colors"
+                  aria-label={`Play ${track.name} now`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handlePlayNow(track);
+                  }}
+                >
+                  <Play className="w-5 h-5 fill-current" />
                 </motion.button>
               </motion.div>
             ))}
