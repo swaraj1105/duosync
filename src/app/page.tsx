@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { LogOut, X } from 'lucide-react';
+import { LogOut, Search, X } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useRoomStore } from '@/stores/roomStore';
@@ -61,6 +61,10 @@ export default function Home() {
   const { toasts } = usePlayerStore();
   const [showSearch, setShowSearch] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    if (!currentRoom) setShowSearch(false);
+  }, [currentRoom]);
   
   // Hydrate auth from cookies on mount
   useEffect(() => {
@@ -136,14 +140,30 @@ export default function Home() {
             </motion.div>
             
             <div className="flex items-center gap-4">
-              <motion.button
-                whileTap={{ scale: 0.95 }}
-                whileHover={{ scale: 1.05 }}
-                className="min-h-11 px-3 sm:px-4 flex items-center bg-white/10 rounded-xl text-sm text-spotify-lightgray hover:text-white hover:bg-white/20 transition-colors"
-                onClick={() => setShowSearch(true)}
-              >
-                <span>Search</span>
-              </motion.button>
+              {currentRoom && (
+                <>
+                  <motion.button
+                    whileTap={{ scale: 0.95 }}
+                    whileHover={{ scale: 1.05 }}
+                    className="hidden md:flex items-center gap-2 px-4 py-2 bg-white/10 rounded-xl text-spotify-lightgray hover:text-white hover:bg-white/20 transition-colors"
+                    onClick={() => setShowSearch(true)}
+                    aria-label="Search tracks and playlists"
+                  >
+                    <Search className="w-4 h-4" />
+                    <span>Search</span>
+                  </motion.button>
+
+                  <motion.button
+                    whileTap={{ scale: 0.95 }}
+                    whileHover={{ scale: 1.05 }}
+                    className="md:hidden p-2 rounded-xl text-spotify-lightgray hover:text-white hover:bg-white/10"
+                    onClick={() => setShowSearch(true)}
+                    aria-label="Search tracks and playlists"
+                  >
+                    <Search className="w-5 h-5" />
+                  </motion.button>
+                </>
+              )}
               
               {/* User Avatar */}
               {user?.images?.[0]?.url && (
