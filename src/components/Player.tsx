@@ -64,6 +64,40 @@ const getDeviceIcon = (deviceType: string) => {
   }
 };
 
+function PartnerBadge({ name, avatar, status, device }: {
+  name: string | null;
+  avatar: string | null;
+  status: 'synced' | 'searching' | 'buffering' | 'disconnected';
+  device: string | null;
+}) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="mx-auto mb-6 w-fit max-w-full px-4 py-2 bg-black/80 backdrop-blur-sm rounded-full border border-white/10 flex flex-wrap items-center justify-center gap-2 text-sm"
+    >
+      {avatar && (
+        <img
+          src={avatar}
+          alt={name || 'Partner'}
+          className="w-6 h-6 rounded-full border border-spotify-green"
+        />
+      )}
+      <span className="text-white font-medium">{name || 'Partner'}</span>
+      <span className={`w-2 h-2 rounded-full ${
+        status === 'synced' ? 'bg-spotify-green' :
+        status === 'searching' ? 'bg-yellow-500' :
+        status === 'buffering' ? 'bg-blue-500' :
+        'bg-gray-500'
+      }`} />
+      <span className="text-spotify-lightgray text-xs capitalize">{status}</span>
+      {device && (
+        <span className="text-spotify-lightgray/70 text-xs">{device}</span>
+      )}
+    </motion.div>
+  );
+}
+
 export function Player() {
   const {
     currentTrack,
@@ -217,6 +251,11 @@ export function Player() {
           <Music className="w-16 h-16 mx-auto mb-4 opacity-50" />
           <p className="text-lg">No track playing</p>
           <p className="text-sm mt-1">Start a session and play something together!</p>
+          {partnerConnected && (
+            <div className="mt-6">
+              <PartnerBadge name={partnerName} avatar={partnerAvatar} status={partnerStatus} device={partnerDevice} />
+            </div>
+          )}
         </div>
       </motion.div>
     );
@@ -334,6 +373,11 @@ export function Player() {
           </motion.div>
         </AnimatePresence>
       </motion.div>
+      
+      {/* Partner Status Indicator: in the page flow, so it never covers the controls */}
+      {partnerConnected && (
+        <PartnerBadge name={partnerName} avatar={partnerAvatar} status={partnerStatus} device={partnerDevice} />
+      )}
       
       {/* Progress Bar */}
       <div className="px-8 pb-4 relative z-10">
@@ -593,33 +637,6 @@ export function Player() {
         </div>
       </div>
       
-      {/* Partner Status Indicator */}
-      {partnerConnected && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="absolute bottom-24 left-1/2 -translate-x-1/2 px-4 py-2 bg-black/80 backdrop-blur-sm rounded-full border border-white/10 flex items-center gap-2 text-sm z-20"
-        >
-          {partnerAvatar && (
-            <img
-              src={partnerAvatar}
-              alt={partnerName || 'Partner'}
-              className="w-6 h-6 rounded-full border border-spotify-green"
-            />
-          )}
-          <span className="text-white font-medium">{partnerName || 'Partner'}</span>
-          <span className={`w-2 h-2 rounded-full ${
-            partnerStatus === 'synced' ? 'bg-spotify-green' :
-            partnerStatus === 'searching' ? 'bg-yellow-500' :
-            partnerStatus === 'buffering' ? 'bg-blue-500' :
-            'bg-gray-500'
-          }`} />
-          <span className="text-spotify-lightgray text-xs capitalize">{partnerStatus}</span>
-          {partnerDevice && (
-            <span className="text-spotify-lightgray/70 text-xs">{partnerDevice}</span>
-          )}
-        </motion.div>
-      )}
       
       {/* Queue Panel */}
       {isQueueOpen && (

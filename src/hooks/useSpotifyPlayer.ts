@@ -488,7 +488,7 @@ export function useSpotifyPlayer() {
   useEffect(() => {
     if (!roomCode || !userId) return;
     
-    const channel = createRoomChannel(roomCode);
+    const channel = createRoomChannel(roomCode, userId);
     
     // Add broadcast callback
     channel
@@ -496,9 +496,38 @@ export function useSpotifyPlayer() {
         handleSyncEventRef.current(payload);
       });
     
-    // Subscribe
+    // Presence: who else is in the room right now. Someone who closes their tab or loses
+    // their connection drops out by themselves, so the badge never gets stuck.
+    const noPartner = { connected: false, name: null, avatar: null, status: 'disconnected' as const, device: null };
+    channel.on('presence', { event: 'sync' }, () => {
+      const others = Object.entries(channel.presenceState() as Record<string, any[]>)
+        .filter(([key, metas]) => key !== userId && metas.length > 0);
+      if (others.length === 0) {
+        setPartnerInfo(noPartner);
+        return;
+      }
+      const partner = others[0][1][0];
+      setPartnerInfo({
+        connected: true,
+        name: partner.name ?? null,
+        avatar: partner.avatar ?? null,
+        status: partner.status ?? 'synced',
+        device: partner.device ?? null,
+      });
+    });
+    
+    // Subscribe, then announce ourselves
     channel.subscribe((status) => {
       console.log('Realtime channel status:', status);
+      if (status === 'SUBSCRIBED') {
+        const me = useAuthStore.getState().user;
+        channel.track({
+          name: me?.display_name || 'Anonymous',
+          avatar: me?.images?.[0]?.url || null,
+          device: 'Web Player',
+          status: 'synced',
+        });
+      }
     });
     
     channelRef.current = channel;
@@ -506,8 +535,9 @@ export function useSpotifyPlayer() {
     return () => {
       channel.unsubscribe();
       channelRef.current = null;
+      setPartnerInfo(noPartner);
     };
-  }, [roomCode, userId]);
+  }, [roomCode, userId, setPartnerInfo]);
   
   // Token refresh check
   useEffect(() => {

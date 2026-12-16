@@ -12,10 +12,12 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   },
 });
 
-export const createRoomChannel = (roomCode: string) => {
+export const createRoomChannel = (roomCode: string, userId?: string) => {
   return supabase.channel(`room:${roomCode}`, {
     config: {
       broadcast: { self: true, ack: true },
+      // Presence entries are keyed by user, so "who else is here" is easy to answer
+      ...(userId && { presence: { key: userId } }),
     },
   });
 };
