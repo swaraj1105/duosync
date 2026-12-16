@@ -358,12 +358,12 @@ function RoomView() {
                   <img
                     src={member.avatar_url}
                     alt={member.display_name}
-                    className="w-16 h-16 rounded-full border-2 ${
+                    className={`w-16 h-16 rounded-full border-2 ${
                       member.status === 'synced' ? 'border-spotify-green' :
                       member.status === 'searching' ? 'border-yellow-500' :
                       member.status === 'buffering' ? 'border-blue-500' :
                       'border-gray-500'
-                    }"
+                    }`}
                   />
                 ) : (
                   <div className="w-16 h-16 rounded-full border-2 border-white/20 flex items-center justify-center bg-spotify-dark">
