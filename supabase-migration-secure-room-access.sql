@@ -97,8 +97,6 @@ REVOKE ALL ON FUNCTION public.can_access_duosync_room_channel()
 GRANT EXECUTE ON FUNCTION public.can_access_duosync_room_channel()
   TO anon, authenticated;
 
-ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
-
 DROP POLICY IF EXISTS "DuoSync membership gate for realtime"
   ON realtime.messages;
 CREATE POLICY "DuoSync membership gate for realtime"
