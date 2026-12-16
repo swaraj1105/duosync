@@ -18,6 +18,7 @@ interface PlayerState {
   queueVersion: number;
   queueTrackHandler: ((track: QueuedTrack) => Promise<void>) | null;
   playTrackHandler: ((trackUri: string) => Promise<boolean>) | null;
+  playPlaylistHandler: ((playlistUri: string, firstTrackUri: string) => Promise<boolean>) | null;
   
   // Sync state
   isSynced: boolean;
@@ -52,8 +53,10 @@ interface PlayerState {
   incrementQueueVersion: () => void;
   queueTrack: (track: QueuedTrack) => Promise<void>;
   playTrack: (trackUri: string) => Promise<boolean>;
+  playPlaylist: (playlistUri: string, firstTrackUri: string) => Promise<boolean>;
   setQueueTrackHandler: (handler: ((track: QueuedTrack) => Promise<void>) | null) => void;
   setPlayTrackHandler: (handler: ((trackUri: string) => Promise<boolean>) | null) => void;
+  setPlayPlaylistHandler: (handler: ((playlistUri: string, firstTrackUri: string) => Promise<boolean>) | null) => void;
   
   // Sync actions
   setSynced: (synced: boolean) => void;
@@ -88,6 +91,7 @@ const initialState = {
   queueVersion: 0,
   queueTrackHandler: null,
   playTrackHandler: null,
+  playPlaylistHandler: null,
   isSynced: false,
   partnerConnected: false,
   partnerName: null,
@@ -175,6 +179,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     return handler(trackUri);
   },
   setPlayTrackHandler: (handler) => set({ playTrackHandler: handler }),
+  playPlaylist: async (playlistUri, firstTrackUri) => {
+    const handler = get().playPlaylistHandler;
+    if (!handler) throw new Error('Join a room and connect a Spotify player before playing playlists.');
+    return handler(playlistUri, firstTrackUri);
+  },
+  setPlayPlaylistHandler: (handler) => set({ playPlaylistHandler: handler }),
   
   setSynced: (isSynced) => set({ isSynced }),
   

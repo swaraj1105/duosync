@@ -12,6 +12,7 @@ A full-stack, ultra-smooth, real-time synchronized Spotify listening web applica
 - 🎨 **Ambient Glow** - Dynamic background colors from album artwork
 - 📱 **Mobile-First** - Responsive design with wake lock support
 - 🎛️ **Full Playback Control** - Play/pause, seek, volume, shuffle, repeat, queue management
+- 📚 **Spotify Playlists** - Browse your own playlists and play tracks or a full playlist for the room
 
 ## Tech Stack
 
@@ -60,6 +61,10 @@ Required scopes (automatically requested):
 - `user-read-private`
 - `user-read-playback-state`
 - `user-modify-playback-state`
+- `playlist-read-private`
+- `playlist-read-collaborative`
+
+After playlist access is deployed, existing users must log out and reconnect Spotify to grant the new playlist permissions.
 
 ### 4. Set Up Supabase
 
