@@ -58,7 +58,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
         console.error('Search error:', error);
         if (!cancelled) {
           setSearchResults([]);
-          setSearchError('Spotify search failed. Please try again.');
+          setSearchError(error instanceof Error ? error.message : 'Spotify search failed. Please try again.');
         }
       } finally {
         if (!cancelled) setSearching(false);

@@ -209,7 +209,18 @@ export async function searchTracks(accessToken: string, query: string): Promise<
   });
   
   if (!response.ok) {
-    throw new Error('Failed to search tracks');
+    let providerMessage: string | undefined;
+    try {
+      const errorBody = await response.json();
+      providerMessage = errorBody?.error?.message;
+    } catch {
+      providerMessage = undefined;
+    }
+    throw new Error(
+      providerMessage
+        ? `Spotify search failed (${response.status}): ${providerMessage}`
+        : `Spotify search failed (${response.status})`
+    );
   }
   
   const data = await response.json();
