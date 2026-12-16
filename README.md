@@ -66,10 +66,11 @@ Required scopes (automatically requested):
 1. Create a new project at [Supabase](https://supabase.com/)
 2. Go to SQL Editor and run the schema from `supabase-schema.sql`
 3. Run `supabase-migration-multi-guest-rooms.sql` in the SQL Editor to enable up to five participants per room. Run this migration on existing projects too.
-4. Enable Realtime for `rooms` and `room_members` tables:
+4. Run `supabase-migration-room-cleanup.sql` in the SQL Editor to enable daily cleanup of stale guest memberships and rooms inactive for 24 hours. It schedules the cleanup for 03:00 in the database's cron timezone and preserves rooms with a recent member heartbeat.
+5. Enable Realtime for `rooms` and `room_members` tables:
    - Go to Database → Replication
    - Enable replication for both tables
-5. Copy Project URL and Anon Key to `.env.local`
+6. Copy Project URL and Anon Key to `.env.local`
 
 ### 5. Run Development Server
 
