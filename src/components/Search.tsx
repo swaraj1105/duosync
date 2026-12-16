@@ -385,7 +385,7 @@ export function SearchPanel({
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 20 }}
                 transition={{ delay: index * 0.02 }}
-                className={`grid grid-cols-[2.5rem_minmax(0,1fr)_2.75rem_2.75rem] items-center gap-x-1 p-1 sm:flex sm:gap-3 sm:p-3 rounded-xl hover:bg-white/5 transition-colors cursor-pointer ${
+                className={`flex min-w-0 items-center gap-1 p-1 sm:gap-3 sm:p-3 rounded-xl hover:bg-white/5 transition-colors cursor-pointer ${
                   index === selectedIndex ? 'bg-white/10 outline outline-1 outline-spotify-green' : ''
                 }`}
                 onClick={() => handlePlayNow(track)}
@@ -408,7 +408,7 @@ export function SearchPanel({
                     {formatDuration(track.duration_ms)}
                   </span>
                 </div>
-                <div className="contents sm:ml-auto sm:flex sm:gap-2">
+                <div className="flex shrink-0 items-center gap-0.5 sm:ml-auto sm:gap-2">
                   <motion.button
                     whileTap={{ scale: 0.9 }}
                     whileHover={{ scale: 1.1 }}
