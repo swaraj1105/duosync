@@ -403,7 +403,18 @@ export async function addToQueue(accessToken: string, uri: string, deviceId: str
   });
   
   if (!response.ok && response.status !== 204) {
-    throw new Error('Failed to add to queue');
+    let providerMessage: string | undefined;
+    try {
+      const errorBody = await response.json();
+      providerMessage = errorBody?.error?.message;
+    } catch {
+      providerMessage = undefined;
+    }
+    throw new Error(
+      providerMessage
+        ? `Spotify rejected the queue request (${response.status}): ${providerMessage}`
+        : `Spotify rejected the queue request (${response.status})`
+    );
   }
 }
 
@@ -444,7 +455,6 @@ export interface SpotifyUser {
   display_name: string | null;
   email: string;
   images: { url: string; height: number | null; width: number | null }[];
-  product: string;
 }
 
 export interface SpotifyDevice {

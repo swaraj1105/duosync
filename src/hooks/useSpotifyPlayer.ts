@@ -831,9 +831,11 @@ export function useSpotifyPlayer() {
   }, [accessToken, deviceId, repeat, setRepeatStore, broadcastEvent]);
   
   const queueTrack = useCallback(async (track: SpotifyTrack) => {
-    if (!accessToken || !deviceId) return;
+    if (!accessToken || !deviceId) {
+      throw new Error('Connect a Spotify player before adding tracks.');
+    }
     
-    const queuedTrack = { ...track, addedBy: userId!, addedAt: Date.now() };
+    const queuedTrack = { ...track, addedBy: userId ?? 'unknown', addedAt: Date.now() };
     
     // Optimistic update
     addToQueueStore(queuedTrack);
@@ -844,6 +846,7 @@ export function useSpotifyPlayer() {
     } catch (error) {
       console.error('Queue error:', error);
       removeFromQueueStore(track.id);
+      throw error;
     }
   }, [accessToken, deviceId, userId, addToQueueStore, removeFromQueueStore, broadcastEvent]);
   

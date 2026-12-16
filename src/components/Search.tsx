@@ -13,7 +13,7 @@ interface SearchPanelProps {
 }
 
 export function SearchPanel({ onClose }: SearchPanelProps) {
-  const { accessToken, isPremium } = useAuthStore();
+  const { accessToken } = useAuthStore();
   const { isSearching, searchResults, setSearching, setSearchResults, addToast, queueTrack, playTrack } = usePlayerStore();
   
   const [query, setQuery] = useState('');
@@ -111,14 +111,6 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
   }, []);
   
   const handleAddTrack = async (track: SpotifyTrack) => {
-    if (!isPremium) {
-      addToast({
-        message: 'Spotify Premium required to queue tracks',
-        type: 'warning',
-      });
-      return;
-    }
-    
     try {
       await queueTrack({ ...track, addedBy: 'local', addedAt: Date.now() });
       
@@ -133,21 +125,13 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
     } catch (error) {
       console.error('Add track error:', error);
       addToast({
-        message: 'Failed to add track to queue',
+        message: error instanceof Error ? error.message : 'Failed to add track to queue',
         type: 'error',
       });
     }
   };
 
   const handlePlayNow = useCallback(async (track: SpotifyTrack) => {
-    if (!isPremium) {
-      addToast({
-        message: 'Spotify Premium is required to play tracks',
-        type: 'warning',
-      });
-      return;
-    }
-
     try {
       const started = await playTrack(track.uri);
       if (!started) {
@@ -166,7 +150,7 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
       console.error('Play track error:', error);
       addToast({ message: 'Failed to play this track', type: 'error' });
     }
-  }, [isPremium, addToast, playTrack, onClose]);
+  }, [addToast, playTrack, onClose]);
 
   playTrackHandlerRef.current = handlePlayNow;
   
@@ -312,11 +296,6 @@ export function SearchPanel({ onClose }: SearchPanelProps) {
                     <Clock className="w-3.5 h-3.5" />
                     {formatDuration(track.duration_ms)}
                   </span>
-                  {!isPremium && (
-                    <span className="px-2 py-0.5 text-xs bg-yellow-500/20 text-yellow-400 rounded">
-                      Premium
-                    </span>
-                  )}
                 </div>
                 <motion.button
                   whileTap={{ scale: 0.9 }}
