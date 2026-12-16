@@ -85,6 +85,7 @@ export function useSpotifyPlayer() {
   const animationFrameRef = useRef<number | null>(null);
   const lastProgressUpdateRef = useRef<number>(0);
   const seekDebounceRef = useRef<NodeJS.Timeout | null>(null);
+  const volumeDebounceRef = useRef<NodeJS.Timeout | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const eventIdCounterRef = useRef(0);
   const seenEventIdsRef = useRef(new Set<string>());
@@ -870,20 +871,28 @@ export function useSpotifyPlayer() {
     }
   }, [accessToken, deviceId, broadcastEvent]);
   
-  const changeVolume = useCallback(async (newVolume: number) => {
+  const changeVolume = useCallback((newVolume: number) => {
     if (!accessToken || !deviceId) return;
     const safeVolume = Math.min(100, Math.max(0, Math.round(newVolume)));
     
     // Optimistic update
     setVolumeStore(safeVolume);
-    
-    try {
-      await setVolume(accessToken, safeVolume, deviceId);
-      broadcastEvent('volume', { volume: safeVolume });
-    } catch (error) {
-      console.error('Volume error:', error);
-    }
-  }, [accessToken, deviceId, setVolumeStore, broadcastEvent]);
+
+    if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current);
+    volumeDebounceRef.current = setTimeout(async () => {
+      volumeDebounceRef.current = null;
+      const currentAccessToken = accessTokenRef.current;
+      const currentDeviceId = deviceIdRef.current;
+      if (!currentAccessToken || !currentDeviceId) return;
+
+      try {
+        await setVolume(currentAccessToken, safeVolume, currentDeviceId);
+        await broadcastEventRef.current?.('volume', { volume: safeVolume });
+      } catch (error) {
+        console.error('Volume error:', error);
+      }
+    }, 180);
+  }, [accessToken, deviceId, setVolumeStore]);
   
   const toggleShuffle = useCallback(async () => {
     if (!accessToken || !deviceId) return;
@@ -979,6 +988,9 @@ export function useSpotifyPlayer() {
     return () => {
       if (seekDebounceRef.current) {
         clearTimeout(seekDebounceRef.current);
+      }
+      if (volumeDebounceRef.current) {
+        clearTimeout(volumeDebounceRef.current);
       }
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current);

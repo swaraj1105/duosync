@@ -139,6 +139,7 @@ export function Player() {
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
   const progressRef = useRef<HTMLDivElement>(null);
   const volumeRef = useRef<HTMLDivElement>(null);
+  const isVolumeDraggingRef = useRef(false);
   
   // Initialize player on mount
   useEffect(() => {
@@ -167,11 +168,53 @@ export function Player() {
   };
   
   // Handle volume slider
-  const handleVolumeClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleVolumePointer = (clientX: number) => {
     if (!volumeRef.current) return;
     const rect = volumeRef.current.getBoundingClientRect();
-    const percent = 1 - (e.clientY - rect.top) / rect.height;
+    if (rect.width === 0) return;
+    const percent = (clientX - rect.left) / rect.width;
     const newVolume = Math.min(Math.max(percent * 100, 0), 100);
+    changeVolume(newVolume);
+  };
+
+  const handleVolumePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    isVolumeDraggingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    handleVolumePointer(e.clientX);
+  };
+
+  const handleVolumePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isVolumeDraggingRef.current) handleVolumePointer(e.clientX);
+  };
+
+  const stopVolumeDragging = () => {
+    isVolumeDraggingRef.current = false;
+  };
+
+  const handleVolumeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    let newVolume: number;
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'ArrowDown':
+        newVolume = Math.max(volume - 10, 0);
+        break;
+      case 'ArrowRight':
+      case 'ArrowUp':
+        newVolume = Math.min(volume + 10, 100);
+        break;
+      case 'Home':
+        newVolume = 0;
+        break;
+      case 'End':
+        newVolume = 100;
+        break;
+      default:
+        return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
     changeVolume(newVolume);
   };
   
@@ -626,8 +669,21 @@ export function Player() {
                 >
                   <div
                     ref={volumeRef}
-                    className="w-32 h-2 bg-spotify-gray rounded-full cursor-pointer relative"
-                    onClick={handleVolumeClick}
+                    role="slider"
+                    aria-label="Volume"
+                    aria-orientation="horizontal"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={volume}
+                    aria-valuetext={`${volume}%`}
+                    tabIndex={0}
+                    className="w-32 h-2 bg-spotify-gray rounded-full cursor-pointer relative touch-none"
+                    onPointerDown={handleVolumePointerDown}
+                    onPointerMove={handleVolumePointerMove}
+                    onPointerUp={stopVolumeDragging}
+                    onPointerCancel={stopVolumeDragging}
+                    onLostPointerCapture={stopVolumeDragging}
+                    onKeyDown={handleVolumeKeyDown}
                   >
                     <div
                       className="absolute top-0 left-0 h-full rounded-full bg-spotify-green"
