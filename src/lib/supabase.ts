@@ -2,10 +2,12 @@ import { createClient } from '@supabase/supabase-js';
 import { roomApiRequest } from '@/lib/room-api';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+const supabasePublishableKey =
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+  || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
-// Single client using anon key (no per-request clients)
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+// Single browser client using the publishable key (no per-request clients)
+export const supabase = createClient(supabaseUrl, supabasePublishableKey, {
   realtime: {
     params: {
       eventsPerSecond: 50,

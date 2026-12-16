@@ -46,8 +46,9 @@ Required environment variables:
 - `NEXT_PUBLIC_SPOTIFY_CLIENT_ID` - From Spotify Developer Dashboard
 - `NEXT_PUBLIC_REDIRECT_URI` - e.g., `http://localhost:3000/api/auth/callback`
 - `NEXT_PUBLIC_SUPABASE_URL` - From Supabase project settings
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY` - From Supabase project settings
-- `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_JWT_SECRET` - Server-only Supabase credentials; never expose them with a `NEXT_PUBLIC_` prefix
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` - The `sb_publishable_...` key from Supabase Project Settings → API Keys
+- `SUPABASE_SECRET_KEY` - The `sb_secret_...` key for server-side database access
+- `SUPABASE_JWT_SECRET` - The legacy JWT secret used to sign short-lived Realtime authorization tokens
 
 ### 3. Set Up Spotify Developer Dashboard
 
@@ -77,8 +78,10 @@ After playlist access is deployed, existing users must log out and reconnect Spo
 6. Enable Realtime for `rooms` and `room_members` tables:
    - Go to Database → Replication
    - Enable replication for both tables
-7. Copy Project URL and Anon Key to `.env.local`
-8. Add the server-only `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_JWT_SECRET` to `.env.local` and Vercel's Production/Preview environments. Find them in Supabase Project Settings → API. Never expose either value with a `NEXT_PUBLIC_` prefix.
+7. Copy the Project URL and `sb_publishable_...` key to `.env.local`.
+8. Create a new `sb_secret_...` key in Project Settings → API Keys. Add it as `SUPABASE_SECRET_KEY` in `.env.local` and Vercel's Production/Preview environments.
+9. In Project Settings → JWT Keys, open **Legacy JWT Secret** and add its value as `SUPABASE_JWT_SECRET` in `.env.local` and Vercel's Production/Preview environments. The current Realtime token signer uses this HS256 secret; do not use a public signing key.
+10. Keep both server-side values private. Never expose them with a `NEXT_PUBLIC_` prefix or paste them into chat.
 
 Room database operations now go through server routes that verify the caller's Spotify account. Direct browser access to `rooms` and `room_members` is denied by RLS. Realtime room channels use short-lived member-scoped tokens.
 
@@ -167,9 +170,9 @@ The sync engine uses a sophisticated approach for drift-free playback:
 NEXT_PUBLIC_SPOTIFY_CLIENT_ID=your_client_id
 NEXT_PUBLIC_REDIRECT_URI=https://your-domain.com/api/auth/callback
 NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
-SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
-SUPABASE_JWT_SECRET=your_supabase_jwt_secret
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+SUPABASE_SECRET_KEY=sb_secret_...
+SUPABASE_JWT_SECRET=your_legacy_jwt_secret
 ```
 
 Keep the last two values server-only in Vercel. Add them to every environment using the project; never prefix them with `NEXT_PUBLIC_`.
