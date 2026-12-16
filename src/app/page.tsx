@@ -10,12 +10,48 @@ import { useRoomStore } from '@/stores/roomStore';
 import { RoomLobby } from '@/components/Room';
 import { Player } from '@/components/Player';
 import { SearchPanel } from '@/components/Search';
+import type { ToastNotification } from '@/types';
 
 function getCookie(name: string): string | null {
   const value = `; ${document.cookie}`;
   const parts = value.split(`; ${name}=`);
   if (parts.length === 2) return parts.pop()?.split(';').shift() || null;
   return null;
+}
+
+function ToastBanner({ toast }: { toast: ToastNotification }) {
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      usePlayerStore.getState().removeToast(toast.id);
+    }, toast.duration ?? 5000);
+
+    return () => window.clearTimeout(timeout);
+  }, [toast.duration, toast.id]);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 50, x: 50 }}
+      animate={{ opacity: 1, y: 0, x: 0 }}
+      exit={{ opacity: 0, y: -20, x: 50 }}
+      role={toast.type === 'error' ? 'alert' : 'status'}
+      className={`fixed bottom-8 right-8 px-4 py-3 rounded-lg shadow-xl text-sm font-medium z-50 flex items-center gap-2 max-w-sm ${
+        toast.type === 'success' ? 'bg-green-600' :
+        toast.type === 'error' ? 'bg-red-600' :
+        toast.type === 'warning' ? 'bg-yellow-600' :
+        'bg-blue-600'
+      }`}
+    >
+      <span className="flex-1">{toast.message}</span>
+      <motion.button
+        whileTap={{ scale: 0.8 }}
+        onClick={() => usePlayerStore.getState().removeToast(toast.id)}
+        className="p-1 rounded hover:bg-white/20"
+        aria-label="Dismiss notification"
+      >
+        <X className="w-4 h-4" />
+      </motion.button>
+    </motion.div>
+  );
 }
 
 export default function Home() {
@@ -175,27 +211,7 @@ export default function Home() {
       {/* Global Toast Notifications */}
       <AnimatePresence>
         {toasts.map((toast) => (
-          <motion.div
-            key={toast.id}
-            initial={{ opacity: 0, y: 50, x: 50 }}
-            animate={{ opacity: 1, y: 0, x: 0 }}
-            exit={{ opacity: 0, y: -20, x: 50 }}
-            className={`fixed bottom-8 right-8 px-4 py-3 rounded-lg shadow-xl text-sm font-medium z-50 flex items-center gap-2 max-w-sm ${
-              toast.type === 'success' ? 'bg-green-600' :
-              toast.type === 'error' ? 'bg-red-600' :
-              toast.type === 'warning' ? 'bg-yellow-600' :
-              'bg-blue-600'
-            }`}
-          >
-            <span className="flex-1">{toast.message}</span>
-            <motion.button
-              whileTap={{ scale: 0.8 }}
-              onClick={() => usePlayerStore.getState().removeToast(toast.id)}
-              className="p-1 rounded hover:bg-white/20"
-            >
-              <X className="w-4 h-4" />
-            </motion.button>
-          </motion.div>
+          <ToastBanner key={toast.id} toast={toast} />
         ))}
       </AnimatePresence>
     </motion.div>
